@@ -478,7 +478,7 @@ type Value struct {
 	raw       string
 
 	// ValueType-specific (behaves like a union)
-	strVal   string  // ValueTypeStr
+	strVal   string  // ValueTypeStr, ValueTypeUnicodeStr
 	intVal   int     // ValueTypeInt
 	floatVal float64 // ValueTypeFloat
 	bitVal   bool    // ValueTypeBit, ValueTypeBool
@@ -488,6 +488,7 @@ type ValueType int
 
 const (
 	ValueTypeStr = ValueType(iota)
+	ValueTypeUnicodeStr
 	ValueTypeInt
 	ValueTypeFloat
 	ValueTypeHexNum

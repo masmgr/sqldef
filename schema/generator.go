@@ -7643,6 +7643,8 @@ func formatDefaultLiteral(sqlVal *parser.SQLVal) (string, error) {
 	switch defaultVal.valueType {
 	case ValueTypeStr:
 		return parser.QuoteString(defaultVal.strVal, sqlVal.BackslashEscapes), nil
+	case ValueTypeUnicodeStr:
+		return "N" + parser.QuoteString(defaultVal.strVal, sqlVal.BackslashEscapes), nil
 	case ValueTypeBool:
 		return fmt.Sprintf("%t", defaultVal.bitVal), nil
 	case ValueTypeInt:
@@ -7669,7 +7671,7 @@ func formatDefaultLiteral(sqlVal *parser.SQLVal) (string, error) {
 // https://dev.mysql.com/doc/refman/8.0/en/data-type-defaults.html#data-type-defaults-explicit
 func needsMySQLDefaultParens(valueType ValueType) bool {
 	switch valueType {
-	case ValueTypeStr, ValueTypeInt, ValueTypeFloat, ValueTypeBit:
+	case ValueTypeStr, ValueTypeUnicodeStr, ValueTypeInt, ValueTypeFloat, ValueTypeBit:
 		return true
 	default:
 		return false

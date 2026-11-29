@@ -891,6 +891,8 @@ func parseValue(val *parser.SQLVal) *Value {
 	switch val.Type {
 	case parser.StrVal:
 		valueType = ValueTypeStr
+	case parser.UnicodeStrVal:
+		valueType = ValueTypeUnicodeStr
 	case parser.IntVal:
 		valueType = ValueTypeInt
 	case parser.FloatVal:
@@ -915,7 +917,7 @@ func parseValue(val *parser.SQLVal) *Value {
 	}
 
 	switch valueType {
-	case ValueTypeStr:
+	case ValueTypeStr, ValueTypeUnicodeStr:
 		ret.strVal = val.Val
 	case ValueTypeInt:
 		ret.intVal = mustConvertToInt(val.Val)
