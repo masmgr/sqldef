@@ -164,13 +164,6 @@ func (d *MssqlDatabase) buildExportTableDDL(table string, columns []column, inde
 				fmt.Fprint(&queryBuilder, " NOT FOR REPLICATION")
 			}
 		}
-		if col.Check != nil {
-			fmt.Fprintf(&queryBuilder, " CONSTRAINT %s CHECK", d.quoteIdentifier(col.Check.Name))
-			if col.Check.NotForReplication {
-				fmt.Fprint(&queryBuilder, " NOT FOR REPLICATION")
-			}
-			fmt.Fprintf(&queryBuilder, " %s", col.Check.Definition)
-		}
 	}
 
 	// PRIMARY KEY
@@ -277,7 +270,6 @@ type column struct {
 	Identity    *identity
 	DefaultName string
 	DefaultVal  string
-	Check       *check
 }
 
 func (c column) getLength() (string, bool) {
@@ -319,12 +311,6 @@ type identity struct {
 	NotForReplication bool
 }
 
-type check struct {
-	Name              string
-	Definition        string
-	NotForReplication bool
-}
-
 func (d *MssqlDatabase) updateColumns() error {
 	query := `SELECT
 	schema_name = SCHEMA_NAME(o.schema_id),
@@ -341,14 +327,10 @@ func (d *MssqlDatabase) updateColumns() error {
 	ic.is_not_for_replication,
 	c.default_object_id,
 	default_name = OBJECT_NAME(c.default_object_id),
-	default_definition = OBJECT_DEFINITION(c.default_object_id),
-	cc.name,
-	cc.definition,
-	cc.is_not_for_replication
+	default_definition = OBJECT_DEFINITION(c.default_object_id)
 FROM sys.objects o WITH(NOLOCK)
 JOIN sys.columns c WITH(NOLOCK) on o.object_id = c.object_id
 JOIN sys.types tp WITH(NOLOCK) ON c.user_type_id = tp.user_type_id
-LEFT JOIN sys.check_constraints cc WITH(NOLOCK) ON c.[object_id] = cc.parent_object_id AND cc.parent_column_id = c.column_id
 LEFT JOIN sys.identity_columns ic WITH(NOLOCK) ON c.[object_id] = ic.[object_id] AND ic.[column_id] = c.[column_id]
 WHERE o.type = 'U'
 ORDER BY c.object_id, COLUMNPROPERTY(c.object_id, c.name, 'ordinal')
@@ -364,11 +346,11 @@ ORDER BY c.object_id, COLUMNPROPERTY(c.object_id, c.name, 'ordinal')
 	for rows.Next() {
 		col := column{}
 		var colName, dataType, maxLen, precision, scale, defaultId string
-		var seedValue, incrementValue, defaultName, defaultVal, checkName, checkDefinition *string
+		var seedValue, incrementValue, defaultName, defaultVal *string
 		var schemaName, tableName *string
 		var isNullable, isIdentity bool
-		var identityNotForReplication, checkNotForReplication *bool
-		err = rows.Scan(&schemaName, &tableName, &colName, &dataType, &maxLen, &precision, &scale, &isNullable, &isIdentity, &seedValue, &incrementValue, &identityNotForReplication, &defaultId, &defaultName, &defaultVal, &checkName, &checkDefinition, &checkNotForReplication)
+		var identityNotForReplication *bool
+		err = rows.Scan(&schemaName, &tableName, &colName, &dataType, &maxLen, &precision, &scale, &isNullable, &isIdentity, &seedValue, &incrementValue, &identityNotForReplication, &defaultId, &defaultName, &defaultVal)
 		if err != nil {
 			return err
 		}
@@ -392,19 +374,15 @@ ORDER BY c.object_id, COLUMNPROPERTY(c.object_id, c.name, 'ordinal')
 				NotForReplication: *identityNotForReplication,
 			}
 		}
-		if checkName != nil {
-			col.Check = &check{
-				Name:              *checkName,
-				Definition:        *checkDefinition,
-				NotForReplication: *checkNotForReplication,
-			}
-		}
 		key := *schemaName + "." + *tableName
 		_, ok := allCols[key]
 		if !ok {
 			allCols[key] = []column{}
 		}
 		allCols[key] = append(allCols[key], col)
+	}
+	if err := rows.Err(); err != nil {
+		return err
 	}
 
 	d.info.columns = allCols
@@ -683,18 +661,18 @@ func (d *MssqlDatabase) getForeignDefs(table string) []string {
 }
 
 func (d *MssqlDatabase) updateCheckDefs() error {
-	// Query for table-level CHECK constraints only (those without a parent_column_id)
-	// Column-level CHECKs are handled in updateColumns()
+	// Export all CHECK constraints at table level so multiple single-column CHECKs do not duplicate columns.
 	query := `
 		SELECT
 			SCHEMA_NAME(obj.schema_id) as schema_name,
 			obj.name as table_name,
 			cc.name as constraint_name,
-			cc.definition as check_definition
+			cc.definition as check_definition,
+			cc.is_not_for_replication
 		FROM sys.objects obj
 		INNER JOIN sys.check_constraints cc ON cc.parent_object_id = obj.object_id
 		WHERE obj.type = 'U'
-			AND cc.parent_column_id = 0
+		ORDER BY SCHEMA_NAME(obj.schema_id), obj.name, cc.name
 	`
 
 	rows, err := d.db.Query(query)
@@ -707,14 +685,22 @@ func (d *MssqlDatabase) updateCheckDefs() error {
 
 	for rows.Next() {
 		var schemaName, tableName, constraintName, checkDefinition string
+		var notForReplication bool
 
-		err = rows.Scan(&schemaName, &tableName, &constraintName, &checkDefinition)
+		err = rows.Scan(&schemaName, &tableName, &constraintName, &checkDefinition, &notForReplication)
 		if err != nil {
 			return err
 		}
 
-		def := fmt.Sprintf("CONSTRAINT %s CHECK %s", d.quoteIdentifier(constraintName), checkDefinition)
+		var replicationDef string
+		if notForReplication {
+			replicationDef = " NOT FOR REPLICATION"
+		}
+		def := fmt.Sprintf("CONSTRAINT %s CHECK%s %s", d.quoteIdentifier(constraintName), replicationDef, checkDefinition)
 		defs[schemaName+"."+tableName] = append(defs[schemaName+"."+tableName], def)
+	}
+	if err := rows.Err(); err != nil {
+		return err
 	}
 
 	d.info.checkDefs = defs

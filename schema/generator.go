@@ -129,6 +129,9 @@ type Generator struct {
 	// Track FKs that have been handled during primary key changes
 	handledForeignKeys map[string]bool
 
+	// Track CHECK constraints already handled in column-level diffing so absent-check cleanup won't drop them twice
+	handledChecks map[string]bool
+
 	// Track tables that have been dropped to skip COMMENT cleanup for them
 	droppedTables map[string]bool
 
@@ -255,6 +258,7 @@ func GenerateIdempotentDDLs(mode GeneratorMode, sqlParser database.Parser, desir
 		lock:                config.Lock,
 		config:              config,
 		handledForeignKeys:  make(map[string]bool),
+		handledChecks:       make(map[string]bool),
 		droppedTables:       make(map[string]bool),
 		droppedColumns:      make(map[string]bool),
 		droppedIndexes:      make(map[string]bool),
@@ -727,6 +731,9 @@ func (g *Generator) generateDDLs(desiredDDLs []DDL) ([]string, error) {
 			}
 		} else {
 			for _, check := range currentTable.checks {
+				if g.handledChecks[g.checkKey(currentTable.name, check.constraintName)] {
+					continue
+				}
 				// First try to find by name
 				if g.findCheckConstraintInTable(desiredTable, check.constraintName) != nil {
 					continue
@@ -1071,10 +1078,13 @@ func (b *alterBundler) emit(table *Table, s statement) statement {
 func (g *Generator) generateDDLsForAbsentColumn(currentTable *Table, desiredTable *Table, column *Column) []statement {
 	ddls := []statement{}
 
-	// Only MSSQL has column default constraints. They need to be deleted before dropping the column.
+	// SQL Server rejects DROP COLUMN while column-bound DEFAULT or CHECK constraints exist.
 	if g.mode == GeneratorModeMssql {
 		if column.defaultDef != nil && !column.defaultDef.constraintName.IsEmpty() {
 			ddls = append(ddls, g.alterTable(desiredTable.name, dropConstraintAction{name: column.defaultDef.constraintName}))
+		}
+		if column.check != nil && !column.check.constraintName.IsEmpty() {
+			ddls = append(ddls, g.alterTable(desiredTable.name, dropConstraintAction{name: column.check.constraintName}))
 		}
 	}
 
@@ -1401,15 +1411,31 @@ func (g *Generator) generateDDLsForCreateTable(currentTable Table, desired Creat
 					ddls = append(ddls, g.alterTable(desired.table.name, action))
 				}
 
-				if !g.areSameCheckDefinition(currentColumn.check, desiredColumn.check) {
+				currentCheck := currentColumn.check
+				if currentCheck == nil && desiredColumn.check != nil {
+					if !desiredColumn.check.constraintName.IsEmpty() {
+						currentCheck = g.findCheckConstraintByName(currentTable.checks, desiredColumn.check.constraintName)
+					}
+					if currentCheck == nil {
+						currentCheck = g.findCheckConstraintByDefinitionInList(currentTable.checks, desiredColumn.check)
+					}
+					if currentCheck == nil && desiredColumn.check.constraintName.IsEmpty() {
+						currentCheck = g.findCheckConstraintByExprInList(&currentTable, &desired.table, desiredColumn.check)
+					}
+					if currentCheck == nil && desiredColumn.check.constraintName.IsEmpty() {
+						currentCheck = g.findUnmatchedSingleColumnCheck(&currentTable, &desired.table, desiredColumn.name)
+					}
+				}
+
+				if !g.areSameCheckDefinition(currentCheck, desiredColumn.check) {
 					// For MSSQL, column-level CHECKs might actually be table-level CHECKs that MSSQL converted
 					// Check if the current column-level CHECK matches a table-level CHECK in desired
 					skipDrop := false
-					if currentColumn.check != nil && desiredColumn.check == nil {
+					if currentCheck != nil && desiredColumn.check == nil {
 						// Current has column-level CHECK, desired doesn't
 						// Check if it matches a table-level CHECK in desired
-						if g.findCheckConstraintByName(desired.table.checks, currentColumn.check.constraintName) != nil ||
-							g.findCheckConstraintByDefinitionInList(desired.table.checks, currentColumn.check) != nil {
+						if g.findCheckConstraintByName(desired.table.checks, currentCheck.constraintName) != nil ||
+							g.findCheckConstraintByDefinitionInList(desired.table.checks, currentCheck) != nil {
 							// This column-level CHECK is actually a table-level CHECK
 							// It will be handled in the table-level CHECK processing
 							skipDrop = true
@@ -1420,12 +1446,9 @@ func (g *Generator) generateDDLsForCreateTable(currentTable Table, desired Creat
 						tableName := desired.table.name.Name.Name
 						columnNameForCheck := desiredColumn.name.Name
 						constraintNameIdent := buildMssqlCheckConstraintName(tableName, columnNameForCheck)
-						if currentColumn.check != nil {
-							currentConstraintNameIdent := currentColumn.check.constraintName
-							if currentConstraintNameIdent.IsEmpty() {
-								currentConstraintNameIdent = Ident{Name: currentColumn.check.constraintName.Name, Quoted: false}
-							}
-							ddls = append(ddls, g.alterTable(desired.table.name, dropConstraintAction{name: currentConstraintNameIdent}))
+						if currentCheck != nil {
+							ddls = append(ddls, g.alterTable(desired.table.name, dropConstraintAction{name: currentCheck.constraintName}))
+							g.handledChecks[g.checkKey(desired.table.name, currentCheck.constraintName)] = true
 						}
 						if desiredColumn.check != nil {
 							desiredConstraintNameIdent := desiredColumn.check.constraintName
@@ -1439,6 +1462,8 @@ func (g *Generator) generateDDLsForCreateTable(currentTable Table, desired Creat
 							}))
 						}
 					}
+				} else if currentCheck != nil && desiredColumn.check != nil {
+					g.handledChecks[g.checkKey(desired.table.name, currentCheck.constraintName)] = true
 				}
 
 				// IDENTITY
@@ -1846,7 +1871,7 @@ func (g *Generator) generateDDLsForCreateTable(currentTable Table, desired Creat
 						// and MSSQL. MariaDB does not accept DROP CHECK.
 						ddls = append(ddls,
 							g.alterTable(desired.table.name, dropConstraintAction{name: currentNameIdent}),
-							g.alterTable(desired.table.name, addCheckAction{name: desiredNameIdent, expr: desiredCheck.definition}),
+							g.alterTable(desired.table.name, addCheckAction{name: desiredNameIdent, expr: desiredCheck.definition, notForReplication: desiredCheck.notForReplication}),
 						)
 					case GeneratorModeSQLite3:
 						// SQLite does not support ALTER TABLE for CHECK constraints
@@ -1861,7 +1886,7 @@ func (g *Generator) generateDDLsForCreateTable(currentTable Table, desired Creat
 			} else {
 				// Constraint doesn't exist, add it
 				desiredNameIdent := desiredCheck.constraintName
-				ddls = append(ddls, g.alterTable(desired.table.name, addCheckAction{name: desiredNameIdent, expr: desiredCheck.definition}))
+				ddls = append(ddls, g.alterTable(desired.table.name, addCheckAction{name: desiredNameIdent, expr: desiredCheck.definition, notForReplication: desiredCheck.notForReplication}))
 			}
 		}
 	}
@@ -5169,6 +5194,77 @@ func (g *Generator) findCheckConstraintInTable(table *Table, constraintName Iden
 		}
 	}
 
+	return nil
+}
+
+func (g *Generator) checkKey(table QualifiedName, constraintName Ident) string {
+	return normalizeNameKey(table, g.defaultSchema, g.mode, g.legacyIgnoreQuotes, g.config.MysqlLowerCaseTableNames) +
+		":" + normalizeIdentKey(constraintName, g.mode, g.legacyIgnoreQuotes, g.config.MysqlLowerCaseTableNames)
+}
+
+func collectCheckColumnNames(expr parser.Expr) []Ident {
+	var cols []Ident
+	var visit func(v reflect.Value)
+	visit = func(v reflect.Value) {
+		v = unwrapInterface(v)
+		if !v.IsValid() || (v.Kind() == reflect.Pointer && v.IsNil()) {
+			return
+		}
+		if col, ok := v.Interface().(*parser.ColName); ok {
+			cols = append(cols, col.Name)
+			return
+		}
+		visitChildren(v, visit)
+	}
+	visit(reflect.ValueOf(expr))
+	return cols
+}
+
+func (g *Generator) isCandidateUnmatchedCheck(currentTable, desiredTable *Table, candidate *CheckDefinition) bool {
+	if g.handledChecks[g.checkKey(currentTable.name, candidate.constraintName)] {
+		return false
+	}
+	return g.findCheckConstraintInTable(desiredTable, candidate.constraintName) == nil &&
+		g.findCheckConstraintByDefinition(desiredTable, candidate) == nil
+}
+
+func (g *Generator) findCheckConstraintByExprInList(currentTable, desiredTable *Table, check *CheckDefinition) *CheckDefinition {
+	if check == nil {
+		return nil
+	}
+	for i := range currentTable.checks {
+		candidate := &currentTable.checks[i]
+		if !g.isCandidateUnmatchedCheck(currentTable, desiredTable, candidate) {
+			continue
+		}
+		if g.areSameCheckExprs(g.typed(candidate.definition, check.definition)) {
+			return candidate
+		}
+	}
+	return nil
+}
+
+func (g *Generator) findUnmatchedSingleColumnCheck(currentTable, desiredTable *Table, colName Ident) *CheckDefinition {
+	for i := range currentTable.checks {
+		candidate := &currentTable.checks[i]
+		if !g.isCandidateUnmatchedCheck(currentTable, desiredTable, candidate) {
+			continue
+		}
+		cols := collectCheckColumnNames(candidate.definition)
+		if len(cols) == 0 {
+			continue
+		}
+		singleCol := true
+		for _, col := range cols {
+			if !g.identsEqual(col, colName) {
+				singleCol = false
+				break
+			}
+		}
+		if singleCol {
+			return candidate
+		}
+	}
 	return nil
 }
 
