@@ -1442,6 +1442,12 @@ func (g *Generator) generateDDLsForCreateTable(currentTable Table, desired Creat
 				}
 
 				// IDENTITY
+				if currentColumn.identity == nil && desiredColumn.identity != nil {
+					return ddls, nil, fmt.Errorf("adding IDENTITY to existing column '%s' in table '%s' is not supported in SQL Server", desiredColumn.name.Name, desired.table.name.RawString())
+				}
+				if currentColumn.identity != nil && desiredColumn.identity == nil {
+					return ddls, nil, fmt.Errorf("removing IDENTITY from existing column '%s' in table '%s' is not supported in SQL Server", desiredColumn.name.Name, desired.table.name.RawString())
+				}
 				if !areSameIdentityDefinition(currentColumn.identity, desiredColumn.identity) {
 					if currentColumn.identity != nil {
 						// remove
