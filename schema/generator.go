@@ -1170,22 +1170,31 @@ func (g *Generator) generateDDLsForCreateTable(currentTable Table, desired Creat
 					}
 					tableName := desired.table.name.Name
 
-					// After renaming, check if type/constraints need to be changed
+					// Use consistent table name format (without default schema prefix)
+					alterName := QualifiedName{Name: tableName}
+					if schema != "" && schema != g.defaultSchema {
+						alterName.Schema = Ident{Name: schema, Quoted: true}
+					}
+
+					// After renaming, check if type/nullability need to be changed
 					// Skip if the column is part of the current primary key - the primary key handling logic
 					// will properly handle foreign key dependencies
 					if !g.isPrimaryKey(*renameFromColumn, currentTable) && (!g.haveSameDataType(*renameFromColumn, desiredColumn) ||
-						!g.areSameDefaultValue(renameFromColumn.defaultDef, desiredColumn.defaultDef, desiredColumn.typeName) ||
 						(g.notNull(*renameFromColumn) != g.notNull(desiredColumn))) {
-						action, err := g.alterColumnDefinition(desiredColumn)
-						if err != nil {
-							return ddls, nil, err
+						ddls = append(ddls, g.alterTable(alterName, g.alterColumnDefinition(desiredColumn)))
+					}
+
+					if !g.areSameDefaultValue(renameFromColumn.defaultDef, desiredColumn.defaultDef, desiredColumn.typeName) {
+						if renameFromColumn.defaultDef != nil && !renameFromColumn.defaultDef.constraintName.IsEmpty() {
+							ddls = append(ddls, g.alterTable(alterName, dropConstraintAction{name: renameFromColumn.defaultDef.constraintName}))
 						}
-						// Use consistent table name format (without default schema prefix)
-						alterName := QualifiedName{Name: tableName}
-						if schema != "" && schema != g.defaultSchema {
-							alterName.Schema = Ident{Name: schema, Quoted: true}
+						if desiredColumn.defaultDef != nil {
+							action, err := g.addDefaultConstraint(desiredColumn.defaultDef.constraintName, *desiredColumn.defaultDef, desiredColumn.name)
+							if err != nil {
+								return ddls, nil, err
+							}
+							ddls = append(ddls, g.alterTable(alterName, action))
 						}
-						ddls = append(ddls, g.alterTable(alterName, action))
 					}
 				case GeneratorModeSQLite3:
 					// For SQLite, when type needs to change:
@@ -1393,12 +1402,7 @@ func (g *Generator) generateDDLsForCreateTable(currentTable Table, desired Creat
 				// Skip if the column is part of the current primary key - the primary key handling logic
 				// will properly handle foreign key dependencies when the PK changes
 				if !g.haveSameColumnDefinition(*currentColumn, desiredColumn) && !g.isPrimaryKey(*currentColumn, currentTable) {
-					// Change column definition
-					action, err := g.alterColumnDefinition(desiredColumn)
-					if err != nil {
-						return ddls, nil, err
-					}
-					ddls = append(ddls, g.alterTable(desired.table.name, action))
+					ddls = append(ddls, g.alterTable(desired.table.name, g.alterColumnDefinition(desiredColumn)))
 				}
 
 				if !g.areSameCheckDefinition(currentColumn.check, desiredColumn.check) {
@@ -1626,12 +1630,8 @@ func (g *Generator) generateDDLsForCreateTable(currentTable Table, desired Creat
 							ddls = append(ddls, g.alterTable(desired.table.name, action))
 						case GeneratorModeMssql:
 							// MSSQL doesn't support ALTER COLUMN ... DROP NOT NULL either
-							// Instead, we use ALTER COLUMN with the full column definition
-							action, err := g.alterColumnDefinition(*desiredColumn)
-							if err != nil {
-								return ddls, nil, err
-							}
-							ddls = append(ddls, g.alterTable(desired.table.name, action))
+							// Instead, we use ALTER COLUMN with the column type, collation, and nullability
+							ddls = append(ddls, g.alterTable(desired.table.name, g.alterColumnDefinition(*desiredColumn)))
 						case GeneratorModePostgres:
 							ddls = append(ddls, g.alterTable(desired.table.name, alterColumnNotNullAction{column: desiredColumn.name, notNull: false}))
 						}
@@ -3734,6 +3734,21 @@ func (d dialect) generateDataType(column Column) string {
 			return fmt.Sprintf("%s%s", typeName, suffix)
 		}
 	}
+}
+
+// generateMssqlAlterColumnDefinition formats a column for SQL Server ALTER TABLE ... ALTER COLUMN,
+// which accepts only data type, collation, and nullability (no DEFAULT, CHECK, IDENTITY, or UNIQUE).
+func (d dialect) generateMssqlAlterColumnDefinition(column Column) string {
+	definition := fmt.Sprintf("%s %s", d.escapeColumnName(&column), d.generateDataType(column))
+	if column.collate != "" {
+		definition += fmt.Sprintf(" COLLATE %s", column.collate)
+	}
+	if (column.notNull != nil && *column.notNull) || column.keyOption == ColumnKeyPrimary || column.identity != nil {
+		definition += " NOT NULL"
+	} else if column.notNull != nil && !*column.notNull {
+		definition += " NULL"
+	}
+	return definition
 }
 
 func (d dialect) generateColumnDefinition(column Column, enableUnique bool) (string, error) {
