@@ -742,7 +742,12 @@ func (g *Generator) generateDDLs(desiredDDLs []DDL) ([]string, error) {
 				// MySQL 8.0.16+, MariaDB 10.2+, TiDB, PostgreSQL, MSSQL, SQLite. MySQL
 				// 5.7 parses but does not enforce CHECK, so this branch never fires for
 				// it. MariaDB does not accept DROP CHECK <name>, only DROP CONSTRAINT.
-				appendDDL(g.alterTable(currentTable.name, dropConstraintAction{name: check.constraintName}))
+				dropCheck := g.alterTable(currentTable.name, dropConstraintAction{name: check.constraintName})
+				if g.mode == GeneratorModeMssql && g.shouldHoldBackCheckDrop(currentTable, desiredTable, check) {
+					appendDDL(skipped{dropCheck})
+				} else {
+					appendDDL(dropCheck)
+				}
 			}
 		}
 
@@ -756,15 +761,7 @@ func (g *Generator) generateDDLs(desiredDDLs []DDL) ([]string, error) {
 			}
 
 			// Check if this column is being renamed (not dropped)
-			isRenamed := false
-			for _, desiredColumn := range getSortedColumns(desiredTable.columns) {
-				if !desiredColumn.renamedFrom.IsEmpty() && g.identsEqual(desiredColumn.renamedFrom, column.name) {
-					isRenamed = true
-					break
-				}
-			}
-
-			if !isRenamed {
+			if !g.isColumnRenamed(desiredTable, column.name) {
 				// Column is obsoleted. Drop column.
 				columnDDLs := g.generateDDLsForAbsentColumn(currentTable, desiredTable, column)
 				appendDDL(columnDDLs...)
@@ -1078,7 +1075,12 @@ func (g *Generator) generateDDLsForAbsentColumn(currentTable *Table, desiredTabl
 		}
 	}
 
-	return append(ddls, g.alterTable(desiredTable.name, dropColumnAction{column: column.name}))
+	dropCol := g.alterTable(desiredTable.name, dropColumnAction{column: column.name})
+	ddls = append(ddls, dropCol)
+	if heldBack(g.config, dropCol) {
+		return skippedStatements(ddls)
+	}
+	return ddls
 }
 
 // In the caller, `mergeTable` manages `g.currentTables`. The returned indexes are the desired
@@ -5170,6 +5172,46 @@ func (g *Generator) findCheckConstraintInTable(table *Table, constraintName Iden
 	}
 
 	return nil
+}
+
+func collectCheckColumnNames(expr parser.Expr) []Ident {
+	var cols []Ident
+	var visit func(v reflect.Value)
+	visit = func(v reflect.Value) {
+		v = unwrapInterface(v)
+		if !v.IsValid() || (v.Kind() == reflect.Pointer && v.IsNil()) {
+			return
+		}
+		if col, ok := v.Interface().(*parser.ColName); ok {
+			cols = append(cols, col.Name)
+			return
+		}
+		visitChildren(v, visit)
+	}
+	visit(reflect.ValueOf(expr))
+	return cols
+}
+
+func (g *Generator) isColumnRenamed(desiredTable *Table, colName Ident) bool {
+	for _, desiredColumn := range getSortedColumns(desiredTable.columns) {
+		if !desiredColumn.renamedFrom.IsEmpty() && g.identsEqual(desiredColumn.renamedFrom, colName) {
+			return true
+		}
+	}
+	return false
+}
+
+func (g *Generator) shouldHoldBackCheckDrop(currentTable, desiredTable *Table, check CheckDefinition) bool {
+	for _, colName := range collectCheckColumnNames(check.definition) {
+		currentCol := g.findColumnByName(currentTable.columns, colName)
+		if currentCol == nil || g.findColumnByName(desiredTable.columns, currentCol.name) != nil || g.isColumnRenamed(desiredTable, currentCol.name) {
+			continue
+		}
+		if heldBack(g.config, g.alterTable(desiredTable.name, dropColumnAction{column: currentCol.name})) {
+			return true
+		}
+	}
+	return false
 }
 
 func flattenPostgresChecks(table *Table) []postgresCheckEntry {
