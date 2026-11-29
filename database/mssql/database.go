@@ -476,7 +476,7 @@ ORDER BY obj.object_id, ind.index_id, ic.key_ordinal
 		WHERE TABLE_NAME = 'sys.stats' AND COLUMN_NAME = 'is_incremental'
 	`).Scan(&hasIncremental)
 	if err != nil && err != sql.ErrNoRows {
-		return nil
+		return err
 	}
 
 	if hasIncremental != 1 {
@@ -485,8 +485,9 @@ ORDER BY obj.object_id, ind.index_id, ic.key_ordinal
 
 	rows, err := d.db.Query(query)
 	if err != nil {
-		return nil
+		return err
 	}
+	defer rows.Close()
 
 	indexMap := make(map[string]map[string]*indexDef)
 	var schemaName, tableName, columnName, indexName, typeDesc, fillfactor string
@@ -498,7 +499,6 @@ ORDER BY obj.object_id, ind.index_id, ic.key_ordinal
 		if err != nil {
 			return err
 		}
-		defer rows.Close()
 
 		indexes, ok := indexMap[schemaName+"."+tableName]
 		if !ok {
@@ -539,6 +539,9 @@ ORDER BY obj.object_id, ind.index_id, ic.key_ordinal
 			}
 			definition.columns = append(definition.columns, columnDefinition)
 		}
+	}
+	if err := rows.Err(); err != nil {
+		return err
 	}
 
 	indexDefs := make(map[string][]*indexDef)
