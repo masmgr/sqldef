@@ -607,6 +607,15 @@ type Schema struct {
 	schema    parser.Schema
 }
 
+type ExtendedProperty struct {
+	statement  string
+	name       string
+	value      string
+	isNull     bool
+	tableName  QualifiedName
+	columnName Ident
+}
+
 func (c *CreateTable) Statement() string {
 	return c.statement
 }
@@ -689,6 +698,10 @@ func (t *Extension) Statement() string {
 
 func (t *Schema) Statement() string {
 	return t.statement
+}
+
+func (e *ExtendedProperty) Statement() string {
+	return e.statement
 }
 
 func (t *Table) PrimaryKey() *Index {

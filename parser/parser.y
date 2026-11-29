@@ -528,7 +528,7 @@ func newTableFunctionExpr(expr *FuncExpr, withOrdinality BoolVal, as Ident, colu
 %type <tableNames> table_name_list
 %type <str> inner_join outer_join straight_join natural_join
 %type <tableName> table_name into_table_name
-%type <objectName> object_name
+%type <objectName> object_name exec_proc_name
 %type <aliasedTableName> aliased_table_name
 %type <indexHints> index_hint_list
 %type <indexHint> index_hint
@@ -718,6 +718,7 @@ statement:
 | use_statement
 | delete_statement
 | pragma_statement
+| exec_statement
 
 use_statement:
   USE sql_id
@@ -3524,7 +3525,7 @@ trigger_statement_not_if:
   }
 
 exec_statement:
-  exec_keyword sql_id exec_param_list_opt
+  exec_keyword exec_proc_name exec_param_list_opt
   {
     // EXEC sp_name param1, param2
     $$ = &Exec{Action: $1, Name: $2, Exprs: $3}
@@ -3533,6 +3534,16 @@ exec_statement:
   {
     // EXEC ('SELECT * FROM ...')
     $$ = &Exec{Action: $1, Exprs: $3}
+  }
+
+exec_proc_name:
+  sql_id
+  {
+    $$ = ObjectName{Name: $1}
+  }
+| sql_id '.' reserved_sql_id
+  {
+    $$ = ObjectName{Schema: $1, Name: $3}
   }
 
 exec_keyword:

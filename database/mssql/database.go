@@ -10,17 +10,19 @@ import (
 
 	_ "github.com/microsoft/go-mssqldb"
 	"github.com/sqldef/sqldef/v3/database"
+	schemaLib "github.com/sqldef/sqldef/v3/schema"
 	"github.com/sqldef/sqldef/v3/util"
 )
 
 const indent = "    "
 
 type databaseInfo struct {
-	tableName   []string
-	columns     map[string][]column
-	indexDefs   map[string][]*indexDef
-	foreignDefs map[string][]string
-	checkDefs   map[string][]string
+	tableName          []string
+	columns            map[string][]column
+	indexDefs          map[string][]*indexDef
+	foreignDefs        map[string][]string
+	checkDefs          map[string][]string
+	extendedProperties map[string][]string
 }
 
 type MssqlDatabase struct {
@@ -59,6 +61,7 @@ func (d *MssqlDatabase) ExportDDLs() (string, error) {
 		}
 
 		ddls = append(ddls, ddl)
+		ddls = append(ddls, d.getExtendedPropertyDDLs(tableName)...)
 	}
 
 	viewDDLs, err := d.views()
@@ -96,6 +99,10 @@ func (d *MssqlDatabase) updateDatabaesInfo() error {
 		return err
 	}
 	err = d.updateCheckDefs()
+	if err != nil {
+		return err
+	}
+	err = d.updateExtendedProperties()
 	if err != nil {
 		return err
 	}
@@ -730,6 +737,62 @@ func (d *MssqlDatabase) getCheckDefs(table string) []string {
 	} else {
 		return make([]string, 0)
 	}
+}
+
+func (d *MssqlDatabase) updateExtendedProperties() error {
+	query := `
+		SELECT
+			SCHEMA_NAME(o.schema_id) AS schema_name,
+			o.name AS table_name,
+			c.name AS column_name,
+			ep.name AS property_name,
+			CAST(ep.value AS nvarchar(max)) AS property_value
+		FROM sys.extended_properties ep WITH(NOLOCK)
+		INNER JOIN sys.objects o WITH(NOLOCK) ON ep.major_id = o.object_id
+		LEFT JOIN sys.columns c WITH(NOLOCK) ON ep.major_id = c.object_id AND ep.minor_id = c.column_id
+		WHERE ep.class = 1
+			AND o.type = 'U'
+			AND (ep.minor_id = 0 OR c.column_id IS NOT NULL)
+		ORDER BY SCHEMA_NAME(o.schema_id), o.name, ep.minor_id, ep.name
+	`
+
+	rows, err := d.db.Query(query)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+
+	props := make(map[string][]string)
+	for rows.Next() {
+		var schemaName, tableName, propertyName string
+		var columnName, propertyValue sql.NullString
+
+		if err := rows.Scan(&schemaName, &tableName, &columnName, &propertyName, &propertyValue); err != nil {
+			return err
+		}
+
+		var valPtr *string
+		if propertyValue.Valid {
+			valPtr = &propertyValue.String
+		}
+		ddl := schemaLib.FormatMssqlAddExtendedProperty(schemaName, tableName, columnName.String, propertyName, valPtr) + ";"
+		key := schemaName + "." + tableName
+		props[key] = append(props[key], ddl)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+
+	d.info.extendedProperties = props
+	return nil
+}
+
+func (d *MssqlDatabase) getExtendedPropertyDDLs(table string) []string {
+	schema, table := splitTableName(table, d.GetDefaultSchema())
+	if defs, ok := d.info.extendedProperties[schema+"."+table]; ok {
+		return defs
+	}
+	return nil
 }
 
 func boolToOnOff(in bool) string {

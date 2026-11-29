@@ -69,3 +69,36 @@ AddCheckSpellingDropColumnNotSkipped:
     ALTER TABLE dbo.users ADD CONSTRAINT note_ck CHECK (note != 'set before DROP COLUMN runs');
   down: |
     ALTER TABLE dbo.users DROP CONSTRAINT [note_ck];
+
+DropExtendedPropertyNotSkipped:
+  enable_drop: false
+  legacy_ignore_quotes: false
+  current: |
+    CREATE TABLE users (
+      id bigint NOT NULL PRIMARY KEY,
+      name nvarchar(100)
+    );
+    EXEC sys.sp_addextendedproperty @name = N'MS_Description', @value = N'Users table', @level0type = N'SCHEMA', @level0name = N'dbo', @level1type = N'TABLE', @level1name = N'users';
+    EXEC sys.sp_addextendedproperty @name = N'MS_Description', @value = N'Display name', @level0type = N'SCHEMA', @level0name = N'dbo', @level1type = N'TABLE', @level1name = N'users', @level2type = N'COLUMN', @level2name = N'name';
+  desired: |
+    CREATE TABLE users (
+      id bigint NOT NULL PRIMARY KEY,
+      name nvarchar(100)
+    );
+  up: |
+    EXEC sys.sp_dropextendedproperty @name = N'MS_Description', @level0type = N'SCHEMA', @level0name = N'dbo', @level1type = N'TABLE', @level1name = N'users';
+    EXEC sys.sp_dropextendedproperty @name = N'MS_Description', @level0type = N'SCHEMA', @level0name = N'dbo', @level1type = N'TABLE', @level1name = N'users', @level2type = N'COLUMN', @level2name = N'name';
+  down: |
+    EXEC sys.sp_addextendedproperty @name = N'MS_Description', @value = N'Users table', @level0type = N'SCHEMA', @level0name = N'dbo', @level1type = N'TABLE', @level1name = N'users';
+    EXEC sys.sp_addextendedproperty @name = N'MS_Description', @value = N'Display name', @level0type = N'SCHEMA', @level0name = N'dbo', @level1type = N'TABLE', @level1name = N'users', @level2type = N'COLUMN', @level2name = N'name';
+
+DropTableWithExtendedPropertySkipped:
+  enable_drop: false
+  legacy_ignore_quotes: false
+  current: |
+    CREATE TABLE users (id bigint NOT NULL);
+    EXEC sys.sp_addextendedproperty @name = N'MS_Description', @value = N'Users table', @level0type = N'SCHEMA', @level0name = N'dbo', @level1type = N'TABLE', @level1name = N'users';
+  desired: ""
+  up: |
+    -- Skipped: DROP TABLE dbo.users;
+  down: ""

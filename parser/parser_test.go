@@ -2749,3 +2749,83 @@ func TestQuoteStringEscapes(t *testing.T) {
 		}
 	}
 }
+
+func TestExecStatements(t *testing.T) {
+	testCases := []struct {
+		name       string
+		sql        string
+		wantSchema string
+		wantName   string
+		wantExprs  int
+	}{
+		{
+			name:       "unqualified EXEC with positional args",
+			sql:        `EXEC sp_addextendedproperty N'MS_Description', N'Users table', N'SCHEMA', N'dbo', N'TABLE', N'users'`,
+			wantSchema: "",
+			wantName:   "sp_addextendedproperty",
+			wantExprs:  6,
+		},
+		{
+			name:       "sys qualified EXEC with named args",
+			sql:        `EXEC sys.sp_addextendedproperty @name = N'MS_Description', @value = N'ユーザー''s ID', @level0type = N'SCHEMA', @level0name = N'dbo', @level1type = N'TABLE', @level1name = N'users', @level2type = N'COLUMN', @level2name = N'id'`,
+			wantSchema: "sys",
+			wantName:   "sp_addextendedproperty",
+			wantExprs:  8,
+		},
+		{
+			name:       "bracketed EXECUTE with NULL and mixed args",
+			sql:        `EXECUTE [sys].[sp_addextendedproperty] N'MS_Description', NULL, @level0type = 'SCHEMA', @level0name = 'dbo', @level1type = 'TABLE', @level1name = 'users'`,
+			wantSchema: "sys",
+			wantName:   "sp_addextendedproperty",
+			wantExprs:  6,
+		},
+		{
+			name:       "dbo qualified EXEC",
+			sql:        `EXEC dbo.sp_addextendedproperty @name = N'CustomProp', @value = N'val', @level0type = N'SCHEMA', @level0name = N'dbo', @level1type = N'TABLE', @level1name = N'users'`,
+			wantSchema: "dbo",
+			wantName:   "sp_addextendedproperty",
+			wantExprs:  6,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			stmt, err := ParseDDL(tc.sql, ParserModeMssql)
+			if err != nil {
+				t.Fatalf("ParseDDL(%q) failed: %v", tc.sql, err)
+			}
+			execStmt, ok := stmt.(*Exec)
+			if !ok {
+				t.Fatalf("expected *Exec, got %T", stmt)
+			}
+			if execStmt.Name.Schema.Name != tc.wantSchema {
+				t.Errorf("Schema = %q, want %q", execStmt.Name.Schema.Name, tc.wantSchema)
+			}
+			if execStmt.Name.Name.Name != tc.wantName {
+				t.Errorf("Name = %q, want %q", execStmt.Name.Name.Name, tc.wantName)
+			}
+			if len(execStmt.Exprs) != tc.wantExprs {
+				t.Errorf("len(Exprs) = %d, want %d", len(execStmt.Exprs), tc.wantExprs)
+			}
+		})
+	}
+
+	t.Run("trigger body EXEC still parses", func(t *testing.T) {
+		sql := `CREATE TRIGGER tr_users ON dbo.users AFTER INSERT AS EXEC dbo.notify_proc 1`
+		stmt, err := ParseDDL(sql, ParserModeMssql)
+		if err != nil {
+			t.Fatalf("ParseDDL(%q) failed: %v", sql, err)
+		}
+		ddl, ok := stmt.(*DDL)
+		if !ok || ddl.Trigger == nil || len(ddl.Trigger.Body) != 1 {
+			t.Fatalf("unexpected trigger AST: %#v", stmt)
+		}
+		execStmt, ok := ddl.Trigger.Body[0].(*Exec)
+		if !ok {
+			t.Fatalf("expected trigger body *Exec, got %T", ddl.Trigger.Body[0])
+		}
+		if execStmt.Name.Schema.Name != "dbo" || execStmt.Name.Name.Name != "notify_proc" {
+			t.Errorf("unexpected trigger exec name: %#v", execStmt.Name)
+		}
+	})
+}

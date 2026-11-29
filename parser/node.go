@@ -866,7 +866,7 @@ func (node *MultiStatement) Format(buf *nodeBuffer) {
 // Exec represents a EXEC statement.
 type Exec struct {
 	Action string // EXEC or EXECUTE
-	Name   Ident
+	Name   ObjectName
 	Exprs  Exprs
 }
 
@@ -876,7 +876,11 @@ func (node *Exec) Format(buf *nodeBuffer) {
 		buf.Printf("%s (%v)", node.Action, node.Exprs)
 		return
 	}
-	buf.Printf("%s %s %v", node.Action, node.Name.Name, node.Exprs)
+	if len(node.Exprs) == 0 {
+		buf.Printf("%s %v", node.Action, node.Name)
+		return
+	}
+	buf.Printf("%s %v %v", node.Action, node.Name, node.Exprs)
 }
 
 // Return represents a RETURN statement.
@@ -2230,6 +2234,11 @@ func (node TableName) toViewName() TableName {
 type ObjectName struct {
 	Schema Ident
 	Name   Ident
+}
+
+// IsEmpty reports whether both Schema and Name are empty.
+func (node ObjectName) IsEmpty() bool {
+	return node.Schema.IsEmpty() && node.Name.IsEmpty()
 }
 
 // Format formats the node.

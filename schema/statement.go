@@ -532,6 +532,47 @@ func (s spRenameStatement) Render() string {
 	return fmt.Sprintf("EXEC sp_rename '%s.%s', '%s', '%s'", table, s.object, s.newName, s.kind)
 }
 
+type extendedPropertyAction int
+
+const (
+	extendedPropertyAdd extendedPropertyAction = iota
+	extendedPropertyUpdate
+	extendedPropertyDrop
+)
+
+// extendedPropertyStatement manages SQL Server extended properties on tables and columns.
+// Metadata updates/removals are never destructive drops of schema data, so they embed statementDefaults.
+type extendedPropertyStatement struct {
+	statementDefaults
+	action extendedPropertyAction
+	prop   ExtendedProperty
+}
+
+func (s extendedPropertyStatement) Render() string {
+	var proc string
+	switch s.action {
+	case extendedPropertyAdd:
+		proc = "sys.sp_addextendedproperty"
+	case extendedPropertyUpdate:
+		proc = "sys.sp_updateextendedproperty"
+	case extendedPropertyDrop:
+		proc = "sys.sp_dropextendedproperty"
+	default:
+		panic(fmt.Sprintf("unexpected extendedPropertyAction: %d", s.action))
+	}
+
+	return formatMssqlExtendedProperty(
+		proc,
+		s.action != extendedPropertyDrop,
+		s.prop.name,
+		s.prop.value,
+		s.prop.isNull,
+		s.prop.tableName.Schema.Name,
+		s.prop.tableName.Name.Name,
+		s.prop.columnName.Name,
+	)
+}
+
 // alterSequenceStatement changes the type of the sequence behind a PostgreSQL serial column.
 type alterSequenceStatement struct {
 	statementDefaults

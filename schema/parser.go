@@ -365,6 +365,11 @@ func parseDDL(mode GeneratorMode, ddl string, stmt parser.Statement, defaultSche
 				stmt.Action, ddl,
 			)
 		}
+	case *parser.Exec:
+		if mode == GeneratorModeMssql {
+			return parseMssqlExec(stmt, ddl)
+		}
+		return nil, fmt.Errorf("unsupported type of SQL (only DDL is supported): %s", ddl)
 	case *parser.Set, *parser.Use:
 		// SET & USE statements are parsed but ignored - they're session-level settings, not schema objects
 		return nil, nil

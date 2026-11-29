@@ -167,6 +167,7 @@ Some can also be used in the input schema.sql file.
 - Views: CREATE VIEW, DROP VIEW
 - Triggers: CREATE TRIGGER, DROP TRIGGER, INSTEAD OF
 - Schemas: CREATE SCHEMA
+- Extended Properties (Tables and Columns): `sp_addextendedproperty`, `sp_updateextendedproperty`, `sp_dropextendedproperty` (`MS_Description` and custom property names)
 
 ## Column, Table, and Index Renaming
 
@@ -268,6 +269,25 @@ The rename annotation also works for unique indexes:
 ```sql
 CREATE UNIQUE INDEX unique_email /* @renamed from=old_unique_email */ ON users (email);
 ```
+
+## Extended Properties
+
+mssqldef manages SQL Server extended properties on tables and columns (including `MS_Description` and custom property names) using `EXEC sys.sp_addextendedproperty`:
+
+```sql
+CREATE TABLE dbo.users (
+  id bigint NOT NULL PRIMARY KEY,
+  email nvarchar(255) NOT NULL
+);
+
+EXEC sys.sp_addextendedproperty @name = N'MS_Description', @value = N'Users table', @level0type = N'SCHEMA', @level0name = N'dbo', @level1type = N'TABLE', @level1name = N'users';
+EXEC sys.sp_addextendedproperty @name = N'MS_Description', @value = N'Email address', @level0type = N'SCHEMA', @level0name = N'dbo', @level1type = N'TABLE', @level1name = N'users', @level2type = N'COLUMN', @level2name = N'email';
+EXEC sys.sp_addextendedproperty @name = N'PII', @value = N'high', @level0type = N'SCHEMA', @level0name = N'dbo', @level1type = N'TABLE', @level1name = N'users', @level2type = N'COLUMN', @level2name = N'email';
+```
+
+mssqldef automatically generates `EXEC sys.sp_addextendedproperty`, `EXEC sys.sp_updateextendedproperty`, and `EXEC sys.sp_dropextendedproperty` based on differences between the current and desired schemas.
+
+> **Note:** Removing an extended property from `schema.sql` while keeping its table or column always runs `EXEC sys.sp_dropextendedproperty` (even without `--enable-drop`), because extended properties are metadata. If your database already has extended properties on tables or columns, run `mssqldef --export` to include them in `schema.sql` before running `--apply`.
 
 ## Configuration
 

@@ -163,9 +163,11 @@ type Generator struct {
 	// Key is "action|object type|object|grantee|privilege"
 	emittedPrivileges map[string]bool
 
-	desiredComments []*Comment
-	currentComments []*Comment
-	recreatedViews  map[string]recreatedView
+	desiredComments           []*Comment
+	currentComments           []*Comment
+	desiredExtendedProperties []*ExtendedProperty
+	currentExtendedProperties []*ExtendedProperty
+	recreatedViews            map[string]recreatedView
 
 	desiredExtensions []*Extension
 	currentExtensions []*Extension
@@ -225,44 +227,46 @@ func GenerateIdempotentDDLs(mode GeneratorMode, sqlParser database.Parser, desir
 	}
 
 	generator := Generator{
-		dialect:             newDialect(mode, config, defaultSchema),
-		desiredTables:       desiredAggregated.Tables,
-		currentTables:       aggregated.Tables,
-		desiredViews:        desiredAggregated.Views,
-		currentViews:        aggregated.Views,
-		desiredTriggers:     desiredAggregated.Triggers,
-		currentTriggers:     aggregated.Triggers,
-		desiredEvents:       desiredAggregated.Events,
-		currentEvents:       aggregated.Events,
-		desiredFunctions:    desiredAggregated.Functions,
-		currentFunctions:    aggregated.Functions,
-		desiredTypes:        desiredAggregated.Types,
-		currentTypes:        aggregated.Types,
-		desiredDomains:      desiredAggregated.Domains,
-		currentDomains:      aggregated.Domains,
-		desiredPartitionOfs: desiredAggregated.PartitionOfs,
-		currentPartitionOfs: aggregated.PartitionOfs,
-		desiredComments:     desiredAggregated.Comments,
-		currentComments:     aggregated.Comments,
-		recreatedViews:      make(map[string]recreatedView),
-		desiredExtensions:   desiredAggregated.Extensions,
-		currentExtensions:   aggregated.Extensions,
-		desiredSchemas:      desiredAggregated.Schemas,
-		currentSchemas:      aggregated.Schemas,
-		desiredPrivileges:   desiredAggregated.Privileges,
-		currentPrivileges:   aggregated.Privileges,
-		algorithm:           config.Algorithm,
-		lock:                config.Lock,
-		config:              config,
-		handledForeignKeys:  make(map[string]bool),
-		droppedTables:       make(map[string]bool),
-		droppedColumns:      make(map[string]bool),
-		droppedIndexes:      make(map[string]bool),
-		heldBackIndexes:     make(map[string]bool),
-		indexToTable:        make(map[string]QualifiedName),
-		postgresCheckPlans:  make(map[string]*postgresCheckMatchPlan),
-		emittedPrivileges:   make(map[string]bool),
-		postgresIndexPlans:  make(map[string]*postgresIndexMatchPlan),
+		dialect:                   newDialect(mode, config, defaultSchema),
+		desiredTables:             desiredAggregated.Tables,
+		currentTables:             aggregated.Tables,
+		desiredViews:              desiredAggregated.Views,
+		currentViews:              aggregated.Views,
+		desiredTriggers:           desiredAggregated.Triggers,
+		currentTriggers:           aggregated.Triggers,
+		desiredEvents:             desiredAggregated.Events,
+		currentEvents:             aggregated.Events,
+		desiredFunctions:          desiredAggregated.Functions,
+		currentFunctions:          aggregated.Functions,
+		desiredTypes:              desiredAggregated.Types,
+		currentTypes:              aggregated.Types,
+		desiredDomains:            desiredAggregated.Domains,
+		currentDomains:            aggregated.Domains,
+		desiredPartitionOfs:       desiredAggregated.PartitionOfs,
+		currentPartitionOfs:       aggregated.PartitionOfs,
+		desiredComments:           desiredAggregated.Comments,
+		currentComments:           aggregated.Comments,
+		desiredExtendedProperties: desiredAggregated.ExtendedProperties,
+		currentExtendedProperties: aggregated.ExtendedProperties,
+		recreatedViews:            make(map[string]recreatedView),
+		desiredExtensions:         desiredAggregated.Extensions,
+		currentExtensions:         aggregated.Extensions,
+		desiredSchemas:            desiredAggregated.Schemas,
+		currentSchemas:            aggregated.Schemas,
+		desiredPrivileges:         desiredAggregated.Privileges,
+		currentPrivileges:         aggregated.Privileges,
+		algorithm:                 config.Algorithm,
+		lock:                      config.Lock,
+		config:                    config,
+		handledForeignKeys:        make(map[string]bool),
+		droppedTables:             make(map[string]bool),
+		droppedColumns:            make(map[string]bool),
+		droppedIndexes:            make(map[string]bool),
+		heldBackIndexes:           make(map[string]bool),
+		indexToTable:              make(map[string]QualifiedName),
+		postgresCheckPlans:        make(map[string]*postgresCheckMatchPlan),
+		emittedPrivileges:         make(map[string]bool),
+		postgresIndexPlans:        make(map[string]*postgresIndexMatchPlan),
 	}
 	if mode == GeneratorModePostgres {
 		generator.desiredSizedVarcharColumns = sizedVarcharColumns(desiredAggregated.Tables, mode)
@@ -334,9 +338,10 @@ func (g *Generator) generateDDLs(desiredDDLs []DDL) ([]string, error) {
 						interDDLs = append(interDDLs, renameDDL)
 						// PostgreSQL automatically transfers comments when renaming tables
 						g.droppedTables[oldTableName.RawString()] = true
-						// Privileges are carried over to the new name as well, so from
-						// here on they are the current state of the renamed table.
+						// Privileges and SQL Server extended properties are carried over to the new name as well,
+						// so from here on they are the current state of the renamed table.
 						g.renameCurrentPrivileges(oldTableName, desired.table.name)
+						g.renameCurrentExtendedPropertiesTable(oldTableName, desired.table.name)
 
 						// Update the old table's name to the new name
 						oldTable.name = desired.table.name
@@ -481,6 +486,8 @@ func (g *Generator) generateDDLs(desiredDDLs []DDL) ([]string, error) {
 			} else {
 				metadataDDLs = append(metadataDDLs, rawStatements(commentDDLs)...)
 			}
+		case *ExtendedProperty:
+			metadataDDLs = append(metadataDDLs, g.generateDDLsForExtendedProperty(desired)...)
 		case *Extension:
 			extensionDDLs, err := g.generateDDLsForExtension(desired)
 			if err != nil {
@@ -918,6 +925,19 @@ func (g *Generator) generateDDLs(desiredDDLs []DDL) ([]string, error) {
 		}
 	}
 
+	// Clean up obsoleted SQL Server extended properties
+	for _, currentProp := range g.currentExtendedProperties {
+		if g.isExtendedPropertyOnDroppedTable(currentProp) {
+			continue
+		}
+		if !currentProp.columnName.IsEmpty() && g.isExtendedPropertyOnDroppedColumn(currentProp) {
+			continue
+		}
+		if g.findExtendedProperty(g.desiredExtendedProperties, currentProp) == nil {
+			ddls = append(ddls, extendedPropertyStatement{action: extendedPropertyDrop, prop: *currentProp})
+		}
+	}
+
 	if g.mode == GeneratorModePostgres {
 		for _, currentPriv := range g.currentPrivileges {
 			if g.isPrivilegeOnDroppedTable(currentPriv) {
@@ -1162,8 +1182,9 @@ func (g *Generator) generateDDLsForCreateTable(currentTable Table, desired Creat
 					}
 					ddls = append(ddls, g.alterTable(desired.table.name, action))
 				case GeneratorModeMssql:
-					// SQL Server uses sp_rename
+					// SQL Server uses sp_rename, which preserves extended properties on the column.
 					ddls = append(ddls, spRenameStatement{d: g.dialect, table: desired.table.name, object: renameFromColumn.name.Name, newName: desiredColumn.name.Name, kind: "COLUMN"})
+					g.renameCurrentExtendedPropertiesColumn(desired.table.name, renameFromColumn.name, desiredColumn.name)
 					schema := desired.table.name.Schema.Name
 					if schema == "" {
 						schema = g.defaultSchema
@@ -3876,18 +3897,19 @@ func (d dialect) generateColumnDefinition(column Column, enableUnique bool) (str
 }
 
 type AggregatedSchema struct {
-	Tables       []*Table
-	PartitionOfs []*CreatePartitionOf // PostgreSQL partition child tables
-	Views        []*View
-	Triggers     []*Trigger
-	Events       []*Event
-	Functions    []*Function
-	Types        []*Type
-	Domains      []*Domain
-	Comments     []*Comment
-	Extensions   []*Extension
-	Schemas      []*Schema
-	Privileges   []*GrantPrivilege
+	Tables             []*Table
+	PartitionOfs       []*CreatePartitionOf // PostgreSQL partition child tables
+	Views              []*View
+	Triggers           []*Trigger
+	Events             []*Event
+	Functions          []*Function
+	Types              []*Type
+	Domains            []*Domain
+	Comments           []*Comment
+	ExtendedProperties []*ExtendedProperty
+	Extensions         []*Extension
+	Schemas            []*Schema
+	Privileges         []*GrantPrivilege
 }
 
 // indexExprNeedsParens reports whether an index expression needs its own
@@ -4542,17 +4564,18 @@ func (g *Generator) mergeTable(table1 *Table, table2 Table, indexes []Index) {
 
 func aggregateDDLsToSchema(ddls []DDL, mode GeneratorMode, defaultSchema string, legacyIgnoreQuotes bool, mysqlLowerCaseTableNames int) (*AggregatedSchema, error) {
 	aggregated := &AggregatedSchema{
-		Tables:       []*Table{},
-		PartitionOfs: []*CreatePartitionOf{},
-		Views:        []*View{},
-		Triggers:     []*Trigger{},
-		Events:       []*Event{},
-		Types:        []*Type{},
-		Domains:      []*Domain{},
-		Comments:     []*Comment{},
-		Extensions:   []*Extension{},
-		Schemas:      []*Schema{},
-		Privileges:   []*GrantPrivilege{},
+		Tables:             []*Table{},
+		PartitionOfs:       []*CreatePartitionOf{},
+		Views:              []*View{},
+		Triggers:           []*Trigger{},
+		Events:             []*Event{},
+		Types:              []*Type{},
+		Domains:            []*Domain{},
+		Comments:           []*Comment{},
+		ExtendedProperties: []*ExtendedProperty{},
+		Extensions:         []*Extension{},
+		Schemas:            []*Schema{},
+		Privileges:         []*GrantPrivilege{},
 	}
 
 	for _, ddl := range ddls {
@@ -4655,6 +4678,9 @@ func aggregateDDLsToSchema(ddls []DDL, mode GeneratorMode, defaultSchema string,
 			aggregated.Domains = append(aggregated.Domains, stmt)
 		case *Comment:
 			aggregated.Comments = append(aggregated.Comments, stmt)
+		case *ExtendedProperty:
+			prop := *stmt
+			aggregated.ExtendedProperties = append(aggregated.ExtendedProperties, &prop)
 		case *Extension:
 			aggregated.Extensions = append(aggregated.Extensions, stmt)
 		case *Schema:
@@ -7786,9 +7812,9 @@ func FilterObjects(ddls []DDL, config database.GeneratorConfig, mode GeneratorMo
 		return filtered
 	}
 
-	declared := createdObjectNames(ddls, config)
+	declared := createdObjectNames(ddls, config, mode)
 	dropped := maps.Clone(declared)
-	for name := range util.CanonicalMapIter(createdObjectNames(filtered, config)) {
+	for name := range util.CanonicalMapIter(createdObjectNames(filtered, config, mode)) {
 		delete(dropped, name)
 	}
 
@@ -7800,7 +7826,7 @@ func FilterObjects(ddls []DDL, config database.GeneratorConfig, mode GeneratorMo
 	// object out, and the statements it still carries for it have to go the same way as the ones
 	// the other schema carries, or the two stop agreeing about an object neither manages.
 	excluded := func(name database.QualifiedName) bool {
-		key := normalizeNameKey(name, "", GeneratorModePostgres, config.LegacyIgnoreQuotes, 0)
+		key := normalizeNameKey(name, "", mode, config.LegacyIgnoreQuotes, config.MysqlLowerCaseTableNames)
 		if declared[key] {
 			return dropped[key]
 		}
@@ -7814,7 +7840,7 @@ func FilterObjects(ddls []DDL, config database.GeneratorConfig, mode GeneratorMo
 		case *SetTableOwner:
 			// An owner statement whose object was never created stays, so that aggregation still
 			// reports it as performed before CREATE TABLE.
-			if dropped[normalizeNameKey(stmt.tableName, "", GeneratorModePostgres, config.LegacyIgnoreQuotes, 0)] {
+			if dropped[normalizeNameKey(stmt.tableName, "", mode, config.LegacyIgnoreQuotes, config.MysqlLowerCaseTableNames)] {
 				continue
 			}
 		case *Trigger:
@@ -7832,6 +7858,15 @@ func FilterObjects(ddls []DDL, config database.GeneratorConfig, mode GeneratorMo
 			// with COMMENT ... IS NULL. That statement carries no DROP, so enable_drop does not hold
 			// it back, and a comment of an object the filters exclude cannot be declared back.
 			if name, ok := commentObjectName(stmt.comment, indexTables, mode, defaultSchema); ok && excluded(name) {
+				continue
+			}
+		case *ExtendedProperty:
+			key := normalizeNameKey(stmt.tableName, "", mode, config.LegacyIgnoreQuotes, config.MysqlLowerCaseTableNames)
+			if declared[key] {
+				if dropped[key] {
+					continue
+				}
+			} else if skipTables([]string{stmt.tableName.RawString()}, config) {
 				continue
 			}
 		}
@@ -7926,16 +7961,16 @@ func qualifiedNameOf(object []Ident) (database.QualifiedName, bool) {
 }
 
 // createdObjectNames collects the names of the tables and views that the DDLs create.
-func createdObjectNames(ddls []DDL, config database.GeneratorConfig) map[string]bool {
+func createdObjectNames(ddls []DDL, config database.GeneratorConfig, mode GeneratorMode) map[string]bool {
 	names := map[string]bool{}
 	for _, ddl := range ddls {
 		switch stmt := ddl.(type) {
 		case *CreateTable:
-			names[normalizeNameKey(stmt.table.name, "", GeneratorModePostgres, config.LegacyIgnoreQuotes, 0)] = true
+			names[normalizeNameKey(stmt.table.name, "", mode, config.LegacyIgnoreQuotes, config.MysqlLowerCaseTableNames)] = true
 		case *CreatePartitionOf:
-			names[normalizeNameKey(stmt.tableName, "", GeneratorModePostgres, config.LegacyIgnoreQuotes, 0)] = true
+			names[normalizeNameKey(stmt.tableName, "", mode, config.LegacyIgnoreQuotes, config.MysqlLowerCaseTableNames)] = true
 		case *View:
-			names[normalizeNameKey(stmt.name, "", GeneratorModePostgres, config.LegacyIgnoreQuotes, 0)] = true
+			names[normalizeNameKey(stmt.name, "", mode, config.LegacyIgnoreQuotes, config.MysqlLowerCaseTableNames)] = true
 		}
 	}
 	return names
