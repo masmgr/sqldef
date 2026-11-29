@@ -1514,8 +1514,24 @@ func (g *Generator) generateDDLsForCreateTable(currentTable Table, desired Creat
 		}
 	}
 
+	mssqlHasChangedPKColumns := false
+	if g.mode == GeneratorModeMssql && currentPrimaryKey != nil && !primaryKeysChanged {
+		for _, pkCol := range currentPrimaryKey.columns {
+			colName, ok := pkCol.columnExpr.(*parser.ColName)
+			if !ok {
+				continue
+			}
+			currentCol := g.findColumnByName(currentTable.columns, colName.Name)
+			desiredCol := g.findColumnByName(desired.table.columns, colName.Name)
+			if currentCol != nil && desiredCol != nil && !g.haveSameMssqlPKColumnDefinition(*currentCol, *desiredCol) {
+				mssqlHasChangedPKColumns = true
+				break
+			}
+		}
+	}
+
 	// Examine primary key
-	if primaryKeysChanged {
+	if primaryKeysChanged || mssqlHasChangedPKColumns {
 		// Check if there are foreign keys referencing this table's primary key
 		referencingFKs := g.findForeignKeysReferencingTable(desired.table.name)
 
@@ -1606,14 +1622,27 @@ func (g *Generator) generateDDLsForCreateTable(currentTable Table, desired Creat
 			default:
 			}
 
-			// When dropping PRIMARY KEY, also drop implicit NOT NULL if the column should be nullable
-			// PRIMARY KEY implicitly adds NOT NULL, so we need to remove it when reverting
+			// When dropping PRIMARY KEY, also drop implicit NOT NULL if the column should be nullable,
+			// and on MSSQL apply any column definition changes (such as type changes) that were skipped
+			// while the primary key constraint existed.
 			for _, pkCol := range currentPrimaryKey.columns {
 				// Extract column name from the index column expression
 				if colName, ok := pkCol.columnExpr.(*parser.ColName); ok {
 					// Find the column in the desired table to check if it should be nullable
+					currentColumn := g.findColumnByName(currentTable.columns, colName.Name)
 					desiredColumn := g.findColumnByName(desired.table.columns, colName.Name)
-					if desiredColumn != nil && (desiredColumn.notNull == nil || !*desiredColumn.notNull) {
+					if desiredColumn == nil {
+						continue
+					}
+					if g.mode == GeneratorModeMssql && g.isPrimaryKey(*desiredColumn, desired.table) {
+						if currentColumn != nil && !g.haveSameMssqlPKColumnDefinition(*currentColumn, *desiredColumn) {
+							action, err := g.alterColumnDefinition(g.withImplicitNotNull(*desiredColumn))
+							if err != nil {
+								return ddls, nil, err
+							}
+							ddls = append(ddls, g.alterTable(desired.table.name, action))
+						}
+					} else if (desiredColumn.notNull == nil || !*desiredColumn.notNull) || (g.mode == GeneratorModeMssql && currentColumn != nil && !g.haveSameColumnDefinition(*currentColumn, *desiredColumn)) {
 						// Column should be nullable, remove the implicit NOT NULL
 						switch g.mode {
 						case GeneratorModeMysql:
@@ -5170,6 +5199,16 @@ func (g *Generator) findCheckConstraintInTable(table *Table, constraintName Iden
 	}
 
 	return nil
+}
+
+func (g *Generator) withImplicitNotNull(column Column) Column {
+	notNullTrue := true
+	column.notNull = &notNullTrue
+	return column
+}
+
+func (g *Generator) haveSameMssqlPKColumnDefinition(current, desired Column) bool {
+	return g.haveSameColumnDefinition(g.withImplicitNotNull(current), g.withImplicitNotNull(desired))
 }
 
 func flattenPostgresChecks(table *Table) []postgresCheckEntry {
