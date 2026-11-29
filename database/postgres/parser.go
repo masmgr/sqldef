@@ -233,7 +233,7 @@ func (p PostgresParser) parseCreateStmt(stmt *pgquery.CreateStmt) (parser.Statem
 						Name:      database.NewIdentWithQuoteDetected(node.Constraint.Conname),
 						Unique:    true,
 						Primary:   true,
-						Clustered: true,
+						Clustered: parser.NewBoolVal(true),
 					},
 					Columns: indexCols,
 					Options: []*parser.IndexOption{},

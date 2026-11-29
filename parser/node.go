@@ -1514,7 +1514,7 @@ type IndexInfo struct {
 	Unique    bool
 	Fulltext  bool
 	Vector    bool
-	Clustered BoolVal
+	Clustered *BoolVal
 }
 
 // Format formats the node.

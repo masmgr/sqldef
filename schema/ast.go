@@ -289,7 +289,7 @@ type Index struct {
 	constraintOptions *ConstraintOptions
 	where             parser.Expr    // for Postgres `Partial Indexes`
 	included          []Ident        // `INCLUDE` columns for Postgres/MSSQL; the key columns for an MSSQL columnstore index
-	clustered         bool           // for MSSQL
+	clustered         *bool          // for MSSQL (nil = omitted, true = CLUSTERED, false = NONCLUSTERED)
 	partition         IndexPartition // for MSSQL
 	options           []IndexOption
 	renamedFrom       Ident // Previous index name if renamed via @renamed annotation
@@ -711,13 +711,14 @@ func (t *Table) PrimaryKey() *Index {
 		return nil
 	}
 
+	clusteredTrue := true
 	return &Index{
 		name:      Ident{Name: "PRIMARY", Quoted: false},
 		indexType: "primary key",
 		columns:   primaryColumns,
 		primary:   true,
 		unique:    true,
-		clustered: true,
+		clustered: &clusteredTrue,
 	}
 }
 
