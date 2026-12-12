@@ -1,0 +1,14 @@
+WidenIdentityPrimaryKey:
+  legacy_ignore_quotes: false
+  current: |
+    CREATE TABLE dbo.p (id int IDENTITY(1,1) NOT NULL, CONSTRAINT pk PRIMARY KEY (id));
+  desired: |
+    CREATE TABLE dbo.p (id bigint IDENTITY(1,1) NOT NULL, CONSTRAINT pk PRIMARY KEY (id));
+  up: |
+    ALTER TABLE dbo.p DROP CONSTRAINT [pk];
+    ALTER TABLE dbo.p ALTER COLUMN id bigint NOT NULL;
+    ALTER TABLE dbo.p ADD CONSTRAINT pk PRIMARY KEY (id);
+  down: |
+    ALTER TABLE dbo.p DROP CONSTRAINT [pk];
+    ALTER TABLE dbo.p ALTER COLUMN id int NOT NULL;
+    ALTER TABLE dbo.p ADD CONSTRAINT pk PRIMARY KEY (id);
