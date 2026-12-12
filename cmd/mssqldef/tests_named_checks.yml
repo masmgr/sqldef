@@ -11,4 +11,4 @@ ReserveNamedCheckBeforeMatchingColumnCheck:
   down: |
     ALTER TABLE dbo.p DROP CONSTRAINT [ck];
     ALTER TABLE dbo.p ADD CONSTRAINT ck CHECK (id > 0);
-    ALTER TABLE dbo.[p] DROP CONSTRAINT [ck2];
+    ALTER TABLE dbo.p DROP CONSTRAINT [ck2];

@@ -6190,20 +6190,22 @@ unique_definition:
   }
 
 check_definition:
-  CONSTRAINT sql_id CHECK '(' expression ')' no_inherit_opt
+  CONSTRAINT sql_id CHECK not_for_replication_opt '(' expression ')' no_inherit_opt
   {
     $$ = &CheckDefinition{
       ConstraintName: $2,
-      Where: *NewWhere(WhereStr, $5),
-      NoInherit: $7,
+      Where: *NewWhere(WhereStr, $6),
+      NotForReplication: bool($4),
+      NoInherit: $8,
     }
   }
 /* For SQLite3 // SQLite Syntax: table-options https://www.sqlite.org/syntax/table-options.html */
-| CHECK '(' expression ')' no_inherit_opt
+| CHECK not_for_replication_opt '(' expression ')' no_inherit_opt
   {
     $$ = &CheckDefinition{
-      Where: *NewWhere(WhereStr, $3),
-      NoInherit: $5,
+      Where: *NewWhere(WhereStr, $4),
+      NotForReplication: bool($2),
+      NoInherit: $6,
     }
   }
 
