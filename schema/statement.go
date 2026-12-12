@@ -466,6 +466,10 @@ func (s alterEventStatement) Render() string {
 func mssqlClusteredOption(index Index) string {
 	if index.clustered == nil {
 		if index.primary {
+			// Column-level PRIMARY KEY uses the historical clustered default.
+			if !index.constraint {
+				return " CLUSTERED"
+			}
 			return ""
 		}
 		return " NONCLUSTERED"
