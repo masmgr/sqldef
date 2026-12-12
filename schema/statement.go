@@ -852,19 +852,18 @@ func (a setIdentityAction) render(d dialect) string {
 	return fmt.Sprintf("ALTER COLUMN %s SET GENERATED %s", d.escapeSQLIdent(a.column), a.behavior)
 }
 
-// alterColumnDefinitionAction is SQL Server's ALTER COLUMN with the whole definition.
+// alterColumnDefinitionAction is SQL Server's ALTER COLUMN definition.
 type alterColumnDefinitionAction struct {
 	additive
 	column Column
 }
 
-func (g *Generator) alterColumnDefinition(column Column) (alterColumnDefinitionAction, error) {
-	_, err := g.generateColumnDefinition(column, false)
-	return alterColumnDefinitionAction{column: column}, err
+func (g *Generator) alterColumnDefinition(column Column) alterColumnDefinitionAction {
+	return alterColumnDefinitionAction{column: column}
 }
 
 func (a alterColumnDefinitionAction) render(d dialect) string {
-	return "ALTER COLUMN " + mustRender(d.generateColumnDefinition(a.column, false))
+	return "ALTER COLUMN " + d.generateMssqlAlterColumnDefinition(a.column)
 }
 
 type addCheckAction struct {
