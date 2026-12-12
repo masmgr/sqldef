@@ -711,14 +711,12 @@ func (t *Table) PrimaryKey() *Index {
 		return nil
 	}
 
-	clusteredTrue := true
 	return &Index{
 		name:      Ident{Name: "PRIMARY", Quoted: false},
 		indexType: "primary key",
 		columns:   primaryColumns,
 		primary:   true,
 		unique:    true,
-		clustered: &clusteredTrue,
 	}
 }
 

@@ -7122,6 +7122,10 @@ func (g *Generator) areSamePrimaryKeys(columns map[string]*Column, primaryKeyA *
 		// For MSSQL, when comparing PRIMARY KEY constraints,
 		// ignore the name if one is auto-generated (PK__*) and the other is unnamed/synthetic ("PRIMARY")
 		if g.mode == GeneratorModeMssql && primaryKeyA.primary && primaryKeyB.primary {
+			// An omitted option leaves the existing physical layout alone.
+			if primaryKeyB.clustered != nil && primaryKeyA.clustered != nil && *primaryKeyA.clustered != *primaryKeyB.clustered {
+				return false
+			}
 			// Check if one has an auto-generated name and the other is synthetic
 			if (strings.HasPrefix(primaryKeyA.name.Name, "PK__") && primaryKeyB.name.Name == "PRIMARY") ||
 				(strings.HasPrefix(primaryKeyB.name.Name, "PK__") && primaryKeyA.name.Name == "PRIMARY") {
