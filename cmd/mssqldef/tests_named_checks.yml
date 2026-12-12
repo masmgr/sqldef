@@ -1,0 +1,14 @@
+ReserveNamedCheckBeforeMatchingColumnCheck:
+  legacy_ignore_quotes: false
+  current: |
+    CREATE TABLE dbo.p (id int, CONSTRAINT ck CHECK (id > 0));
+  desired: |
+    CREATE TABLE dbo.p (id int CONSTRAINT ck2 CHECK (id > 0), CONSTRAINT ck CHECK (id > 1));
+  up: |
+    ALTER TABLE dbo.p ADD CONSTRAINT ck2 CHECK (id > 0);
+    ALTER TABLE dbo.p DROP CONSTRAINT [ck];
+    ALTER TABLE dbo.p ADD CONSTRAINT ck CHECK (id > 1);
+  down: |
+    ALTER TABLE dbo.p DROP CONSTRAINT [ck];
+    ALTER TABLE dbo.p ADD CONSTRAINT ck CHECK (id > 0);
+    ALTER TABLE dbo.[p] DROP CONSTRAINT [ck2];

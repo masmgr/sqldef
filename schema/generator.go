@@ -739,9 +739,9 @@ func (g *Generator) generateDDLs(desiredDDLs []DDL) ([]string, error) {
 					continue
 				}
 
-				// Also check if this constraint matches any CHECK by definition
-				// This handles auto-generated constraint names for column-level CHECKs (MySQL/MSSQL).
-				if g.findCheckConstraintByDefinition(desiredTable, &check) != nil {
+				// MSSQL already matched expressions one-to-one in handledChecks.
+				// Reusing a desired expression here would preserve a duplicate.
+				if g.mode != GeneratorModeMssql && g.findCheckConstraintByDefinition(desiredTable, &check) != nil {
 					continue
 				}
 
