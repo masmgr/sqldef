@@ -464,7 +464,13 @@ func (s alterEventStatement) Render() string {
 
 // mssqlClusteredOption renders whether a SQL Server index is clustered.
 func mssqlClusteredOption(index Index) string {
-	if index.clustered {
+	if index.clustered == nil {
+		if index.primary {
+			return ""
+		}
+		return " NONCLUSTERED"
+	}
+	if *index.clustered {
 		return " CLUSTERED"
 	}
 	return " NONCLUSTERED"

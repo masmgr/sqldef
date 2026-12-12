@@ -639,7 +639,8 @@ func newTableFunctionExpr(expr *FuncExpr, withOrdinality BoolVal, as Ident, colu
 %type <boolVal> no_inherit_opt
 %type <str> identity_behavior
 %type <sequence> sequence_opt
-%type <boolVal> clustered_opt not_for_replication_opt
+%type <boolValPtr> clustered_opt
+%type <boolVal> not_for_replication_opt
 %type <defaultExpression> default_definition
 %type <expr> default_value_expression
 %type <optVal> srid_definition srid_val
@@ -6210,15 +6211,15 @@ check_definition:
 /* For SQL Server */
 clustered_opt:
   {
-    $$ = BoolVal(false)
+    $$ = nil
   }
 | CLUSTERED
   {
-    $$ = BoolVal(true)
+    $$ = NewBoolVal(true)
   }
 | NONCLUSTERED
   {
-    $$ = BoolVal(false)
+    $$ = NewBoolVal(false)
   }
 
 /* For SQL Server */
