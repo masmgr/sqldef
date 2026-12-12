@@ -105,6 +105,7 @@ func (d *MssqlDatabase) updateDatabaesInfo() error {
 	if d.generatorConfig.ManageExtendedProperties != nil {
 		return d.updateExtendedProperties()
 	}
+	d.info.extendedProperties = nil
 
 	return nil
 }
