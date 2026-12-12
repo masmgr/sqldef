@@ -227,46 +227,48 @@ func GenerateIdempotentDDLs(mode GeneratorMode, sqlParser database.Parser, desir
 	}
 
 	generator := Generator{
-		dialect:                   newDialect(mode, config, defaultSchema),
-		desiredTables:             desiredAggregated.Tables,
-		currentTables:             aggregated.Tables,
-		desiredViews:              desiredAggregated.Views,
-		currentViews:              aggregated.Views,
-		desiredTriggers:           desiredAggregated.Triggers,
-		currentTriggers:           aggregated.Triggers,
-		desiredEvents:             desiredAggregated.Events,
-		currentEvents:             aggregated.Events,
-		desiredFunctions:          desiredAggregated.Functions,
-		currentFunctions:          aggregated.Functions,
-		desiredTypes:              desiredAggregated.Types,
-		currentTypes:              aggregated.Types,
-		desiredDomains:            desiredAggregated.Domains,
-		currentDomains:            aggregated.Domains,
-		desiredPartitionOfs:       desiredAggregated.PartitionOfs,
-		currentPartitionOfs:       aggregated.PartitionOfs,
-		desiredComments:           desiredAggregated.Comments,
-		currentComments:           aggregated.Comments,
-		desiredExtendedProperties: desiredAggregated.ExtendedProperties,
-		currentExtendedProperties: aggregated.ExtendedProperties,
-		recreatedViews:            make(map[string]recreatedView),
-		desiredExtensions:         desiredAggregated.Extensions,
-		currentExtensions:         aggregated.Extensions,
-		desiredSchemas:            desiredAggregated.Schemas,
-		currentSchemas:            aggregated.Schemas,
-		desiredPrivileges:         desiredAggregated.Privileges,
-		currentPrivileges:         aggregated.Privileges,
-		algorithm:                 config.Algorithm,
-		lock:                      config.Lock,
-		config:                    config,
-		handledForeignKeys:        make(map[string]bool),
-		droppedTables:             make(map[string]bool),
-		droppedColumns:            make(map[string]bool),
-		droppedIndexes:            make(map[string]bool),
-		heldBackIndexes:           make(map[string]bool),
-		indexToTable:              make(map[string]QualifiedName),
-		postgresCheckPlans:        make(map[string]*postgresCheckMatchPlan),
-		emittedPrivileges:         make(map[string]bool),
-		postgresIndexPlans:        make(map[string]*postgresIndexMatchPlan),
+		dialect:             newDialect(mode, config, defaultSchema),
+		desiredTables:       desiredAggregated.Tables,
+		currentTables:       aggregated.Tables,
+		desiredViews:        desiredAggregated.Views,
+		currentViews:        aggregated.Views,
+		desiredTriggers:     desiredAggregated.Triggers,
+		currentTriggers:     aggregated.Triggers,
+		desiredEvents:       desiredAggregated.Events,
+		currentEvents:       aggregated.Events,
+		desiredFunctions:    desiredAggregated.Functions,
+		currentFunctions:    aggregated.Functions,
+		desiredTypes:        desiredAggregated.Types,
+		currentTypes:        aggregated.Types,
+		desiredDomains:      desiredAggregated.Domains,
+		currentDomains:      aggregated.Domains,
+		desiredPartitionOfs: desiredAggregated.PartitionOfs,
+		currentPartitionOfs: aggregated.PartitionOfs,
+		desiredComments:     desiredAggregated.Comments,
+		currentComments:     aggregated.Comments,
+		recreatedViews:      make(map[string]recreatedView),
+		desiredExtensions:   desiredAggregated.Extensions,
+		currentExtensions:   aggregated.Extensions,
+		desiredSchemas:      desiredAggregated.Schemas,
+		currentSchemas:      aggregated.Schemas,
+		desiredPrivileges:   desiredAggregated.Privileges,
+		currentPrivileges:   aggregated.Privileges,
+		algorithm:           config.Algorithm,
+		lock:                config.Lock,
+		config:              config,
+		handledForeignKeys:  make(map[string]bool),
+		droppedTables:       make(map[string]bool),
+		droppedColumns:      make(map[string]bool),
+		droppedIndexes:      make(map[string]bool),
+		heldBackIndexes:     make(map[string]bool),
+		indexToTable:        make(map[string]QualifiedName),
+		postgresCheckPlans:  make(map[string]*postgresCheckMatchPlan),
+		emittedPrivileges:   make(map[string]bool),
+		postgresIndexPlans:  make(map[string]*postgresIndexMatchPlan),
+	}
+	if mode == GeneratorModeMssql {
+		generator.desiredExtendedProperties = desiredAggregated.ExtendedProperties
+		generator.currentExtendedProperties = aggregated.ExtendedProperties
 	}
 	if mode == GeneratorModePostgres {
 		generator.desiredSizedVarcharColumns = sizedVarcharColumns(desiredAggregated.Tables, mode)
@@ -1186,7 +1188,7 @@ func (g *Generator) generateDDLsForCreateTable(currentTable Table, desired Creat
 					}
 					ddls = append(ddls, g.alterTable(desired.table.name, action))
 				case GeneratorModeMssql:
-					// SQL Server uses sp_rename, which preserves extended properties on the column.
+					// SQL Server uses sp_rename
 					ddls = append(ddls, spRenameStatement{d: g.dialect, table: desired.table.name, object: renameFromColumn.name.Name, newName: desiredColumn.name.Name, kind: "COLUMN"})
 					g.renameCurrentExtendedPropertiesColumn(desired.table.name, renameFromColumn.name, desiredColumn.name)
 					schema := desired.table.name.Schema.Name
