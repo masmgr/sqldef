@@ -12,8 +12,9 @@ import (
 func generateMssqlExtendedPropertyDDLs(t *testing.T, current, desired string, enableDrop bool) ([]string, error) {
 	t.Helper()
 	return generateMssqlExtendedPropertyDDLsWithConfig(t, current, desired, database.GeneratorConfig{
-		EnableDrop:         enableDrop,
-		LegacyIgnoreQuotes: false,
+		EnableDrop:               enableDrop,
+		LegacyIgnoreQuotes:       false,
+		ManageExtendedProperties: &[]database.ManageObjectRule{{Drop: true}},
 	})
 }
 
@@ -182,7 +183,7 @@ func TestMssqlExtendedProperties(t *testing.T) {
 		}, ddls)
 	})
 
-	t.Run("enable_drop false always runs sp_dropextendedproperty on kept table and column", func(t *testing.T) {
+	t.Run("enable_drop false holds back sp_dropextendedproperty on kept table and column", func(t *testing.T) {
 		current := `
 			CREATE TABLE dbo.users (
 				id int NOT NULL PRIMARY KEY,
@@ -201,8 +202,8 @@ func TestMssqlExtendedProperties(t *testing.T) {
 		ddls, err := generateMssqlExtendedPropertyDDLs(t, current, desired, false)
 		require.NoError(t, err)
 		assert.Equal(t, []string{
-			"EXEC sys.sp_dropextendedproperty @name = N'MS_Description', @level0type = N'SCHEMA', @level0name = N'dbo', @level1type = N'TABLE', @level1name = N'users'",
-			"EXEC sys.sp_dropextendedproperty @name = N'MS_Description', @level0type = N'SCHEMA', @level0name = N'dbo', @level1type = N'TABLE', @level1name = N'users', @level2type = N'COLUMN', @level2name = N'name'",
+			"-- Skipped: EXEC sys.sp_dropextendedproperty @name = N'MS_Description', @level0type = N'SCHEMA', @level0name = N'dbo', @level1type = N'TABLE', @level1name = N'users'",
+			"-- Skipped: EXEC sys.sp_dropextendedproperty @name = N'MS_Description', @level0type = N'SCHEMA', @level0name = N'dbo', @level1type = N'TABLE', @level1name = N'users', @level2type = N'COLUMN', @level2name = N'name'",
 		}, ddls)
 	})
 
@@ -344,10 +345,11 @@ func TestMssqlExtendedProperties(t *testing.T) {
 		`
 
 		ddls, err := generateMssqlExtendedPropertyDDLsWithConfig(t, current, desired, database.GeneratorConfig{
-			EnableDrop:         true,
-			LegacyIgnoreQuotes: false,
-			TargetTables:       []string{`dbo\.Users`},
-			SkipViews:          []string{`dbo\.Users`},
+			EnableDrop:               true,
+			LegacyIgnoreQuotes:       false,
+			ManageExtendedProperties: &[]database.ManageObjectRule{{Drop: true}},
+			TargetTables:             []string{`dbo\.Users`},
+			SkipViews:                []string{`dbo\.Users`},
 		})
 		require.NoError(t, err)
 		assert.Equal(t, []string{
@@ -355,9 +357,10 @@ func TestMssqlExtendedProperties(t *testing.T) {
 		}, ddls)
 
 		ddlsSkip, err := generateMssqlExtendedPropertyDDLsWithConfig(t, current, desired, database.GeneratorConfig{
-			EnableDrop:         true,
-			LegacyIgnoreQuotes: false,
-			SkipTables:         []string{`dbo\.Logs`},
+			EnableDrop:               true,
+			LegacyIgnoreQuotes:       false,
+			ManageExtendedProperties: &[]database.ManageObjectRule{{Drop: true}},
+			SkipTables:               []string{`dbo\.Logs`},
 		})
 		require.NoError(t, err)
 		assert.Equal(t, []string{
@@ -423,4 +426,30 @@ func TestMssqlExtendedProperties(t *testing.T) {
 			})
 		}
 	})
+}
+
+func TestMssqlExtendedPropertyManagement(t *testing.T) {
+	const table = "CREATE TABLE dbo.p (id int);"
+	const prop = "EXEC sys.sp_addextendedproperty N'MS_Description', N'label', N'SCHEMA', N'dbo', N'TABLE', N'p';"
+	for _, tc := range []struct{ name, config, prefix string }{
+		{"unset", "enable_drop: true", ""},
+		{"unmatched", "enable_drop: true\nmanage:\n  extended_property: [{target: Other, drop: true}]", ""},
+		{"protected", "enable_drop: true\nmanage:\n  extended_property: []", "-- Skipped: EXEC sys.sp_dropextendedproperty"},
+		{"enabled", "enable_drop: true\nmanage:\n  extended_property: [{target: MS_Description, drop: true}]", "EXEC sys.sp_dropextendedproperty"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			config := database.ParseGeneratorConfigString(tc.config, database.GeneratorConfig{})
+			ddls, err := generateMssqlExtendedPropertyDDLsWithConfig(t, table+prop, table, config)
+			require.NoError(t, err)
+			if tc.prefix == "" {
+				require.Empty(t, ddls)
+				ddls, err = generateMssqlExtendedPropertyDDLsWithConfig(t, table, table+prop, config)
+				require.NoError(t, err)
+				require.Empty(t, ddls)
+			} else {
+				require.Len(t, ddls, 1)
+				assert.Contains(t, ddls[0], tc.prefix)
+			}
+		})
+	}
 }

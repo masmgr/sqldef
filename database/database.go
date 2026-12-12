@@ -69,10 +69,11 @@ type GeneratorConfig struct {
 	LegacyIgnoreQuotes      bool     // true = ignore quotes (legacy), false = preserve quotes
 	SkipExtension           bool
 
-	ManageExtensions *[]ManageObjectRule
-	ManagePrivileges *[]ManageObjectRule // manage.privilege rules: which grantees' privileges are managed and whether REVOKE is allowed
-	ManageFunctions  *[]ManageObjectRule // manage.function rules: which functions are managed and whether DROP is allowed
-	ManageOwner      *ManageOwnerConfig  // manage.owner: whose ownership is managed; nil when omitted
+	ManageExtendedProperties *[]ManageObjectRule
+	ManageExtensions         *[]ManageObjectRule
+	ManagePrivileges         *[]ManageObjectRule // manage.privilege rules: which grantees' privileges are managed and whether REVOKE is allowed
+	ManageFunctions          *[]ManageObjectRule // manage.function rules: which functions are managed and whether DROP is allowed
+	ManageOwner              *ManageOwnerConfig  // manage.owner: whose ownership is managed; nil when omitted
 
 	// MySQL-specific: value of lower_case_table_names server variable.
 	// 0 = case-sensitive (Linux default), 1 or 2 = case-insensitive (Windows/macOS).
@@ -489,6 +490,9 @@ func MergeGeneratorConfig(base, override GeneratorConfig) GeneratorConfig {
 	if override.ManagedRoles != nil {
 		result.ManagedRoles = override.ManagedRoles
 	}
+	if override.ManageExtendedProperties != nil {
+		result.ManageExtendedProperties = override.ManageExtendedProperties
+	}
 	if override.ManageExtensions != nil {
 		result.ManageExtensions = override.ManageExtensions
 	}
@@ -595,23 +599,24 @@ func parseGeneratorConfigFromBytes(buf []byte, defaults GeneratorConfig) Generat
 	}
 
 	return GeneratorConfig{
-		TargetTables:            targetTables,
-		SkipTables:              skipTables,
-		SkipViews:               skipViews,
-		TargetSchema:            targetSchema,
-		Algorithm:               algorithm,
-		Lock:                    lock,
-		DumpConcurrency:         config.DumpConcurrency,
-		ManagedRoles:            config.ManagedRoles,
-		EnableDrop:              config.EnableDrop,
-		CreateIndexConcurrently: config.CreateIndexConcurrently,
-		DisableDdlTransaction:   config.DisableDdlTransaction,
-		BulkAlter:               config.BulkAlter,
-		LegacyIgnoreQuotes:      legacyIgnoreQuotes,
-		ManageExtensions:        manageExtensions,
-		ManageFunctions:         manageFunctions,
-		ManagePrivileges:        managePrivileges,
-		ManageOwner:             manageOwner,
+		TargetTables:             targetTables,
+		SkipTables:               skipTables,
+		SkipViews:                skipViews,
+		TargetSchema:             targetSchema,
+		Algorithm:                algorithm,
+		Lock:                     lock,
+		DumpConcurrency:          config.DumpConcurrency,
+		ManagedRoles:             config.ManagedRoles,
+		EnableDrop:               config.EnableDrop,
+		CreateIndexConcurrently:  config.CreateIndexConcurrently,
+		DisableDdlTransaction:    config.DisableDdlTransaction,
+		BulkAlter:                config.BulkAlter,
+		LegacyIgnoreQuotes:       legacyIgnoreQuotes,
+		ManageExtendedProperties: parseManageRules(config.Manage, "extended_property"),
+		ManageExtensions:         manageExtensions,
+		ManageFunctions:          manageFunctions,
+		ManagePrivileges:         managePrivileges,
+		ManageOwner:              manageOwner,
 	}
 }
 
@@ -619,7 +624,8 @@ func parseGeneratorConfigFromBytes(buf []byte, defaults GeneratorConfig) Generat
 // Keys missing from manageImplementedKeys are recognized but not implemented yet and get a
 // warning. Any other key is a typo, not a forward-compatibility case, and is a hard error.
 var manageKnownKeys = map[string]bool{
-	"schema": true, "table": true, "view": true, "materialized_view": true,
+	"extended_property": true,
+	"schema":            true, "table": true, "view": true, "materialized_view": true,
 	"index": true, "function": true, "procedure": true, "trigger": true,
 	"sequence": true, "type": true, "domain": true, "policy": true,
 	"extension": true, "privilege": true, "owner": true,
@@ -635,10 +641,11 @@ func CompileManageTarget(target string) (*regexp.Regexp, error) {
 // manageImplementedKeys are the manage: keys with a working implementation; the other
 // recognized keys are parsed permissively and ignored with a warning.
 var manageImplementedKeys = map[string]bool{
-	"extension": true,
-	"function":  true,
-	"owner":     true,
-	"privilege": true,
+	"extended_property": true,
+	"extension":         true,
+	"function":          true,
+	"owner":             true,
+	"privilege":         true,
 }
 
 func parseManageRules(manage map[string]yaml.RawMessage, want string) *[]ManageObjectRule {
@@ -653,7 +660,7 @@ func parseManageRules(manage map[string]yaml.RawMessage, want string) *[]ManageO
 				log.Fatalf("manage.%s is not a recognized manage: key (typo?)", key)
 			}
 			if !manageImplementedKeys[key] && want == "extension" { // warn once, not per implemented key
-				slog.Warn("manage key is not yet supported and will be ignored; only manage.extension, manage.function, manage.owner and manage.privilege are currently implemented", "key", key)
+				slog.Warn("manage key is not yet supported and will be ignored; only manage.extended_property, manage.extension, manage.function, manage.owner and manage.privilege are currently implemented", "key", key)
 			}
 			continue
 		}

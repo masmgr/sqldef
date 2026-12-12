@@ -541,12 +541,13 @@ const (
 )
 
 // extendedPropertyStatement manages SQL Server extended properties on tables and columns.
-// Metadata updates/removals are never destructive drops of schema data, so they embed statementDefaults.
 type extendedPropertyStatement struct {
 	statementDefaults
 	action extendedPropertyAction
 	prop   ExtendedProperty
 }
+
+func (s extendedPropertyStatement) Destructive() bool { return s.action == extendedPropertyDrop }
 
 func (s extendedPropertyStatement) Render() string {
 	var proc string

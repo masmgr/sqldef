@@ -999,6 +999,10 @@ func heldBack(config database.GeneratorConfig, s statement) bool {
 			// A rule names the function alone, whatever its schema.
 			return !ruleAllowsDrop(*config.ManageFunctions, s.name.Name.Name)
 		}
+	case extendedPropertyStatement:
+		if config.ManageExtendedProperties == nil || !ruleAllowsDrop(*config.ManageExtendedProperties, s.prop.name) {
+			return true
+		}
 	case dropExtensionStatement:
 		if config.ManageExtensions != nil && !ruleAllowsDrop(*config.ManageExtensions, s.name.Name) {
 			return true
@@ -7807,6 +7811,19 @@ func FilterOwners(ddls []DDL, config database.GeneratorConfig) []DDL {
 // before aggregation, the filters cannot tell which, so each would be judged by both target_tables
 // and skip_views.
 func FilterObjects(ddls []DDL, config database.GeneratorConfig, mode GeneratorMode, defaultSchema string) []DDL {
+	if mode == GeneratorModeMssql {
+		ddls = slices.DeleteFunc(ddls, func(ddl DDL) bool {
+			prop, ok := ddl.(*ExtendedProperty)
+			if !ok {
+				return false
+			}
+			if config.ManageExtendedProperties == nil {
+				return true
+			}
+			_, matched := matchManageObjectRule(*config.ManageExtendedProperties, prop.name)
+			return !matched
+		})
+	}
 	filtered := FilterViews(FilterTables(ddls, config), config)
 	if !filtersObjects(config) {
 		return filtered

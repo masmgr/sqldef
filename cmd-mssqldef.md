@@ -287,7 +287,18 @@ EXEC sys.sp_addextendedproperty @name = N'PII', @value = N'high', @level0type = 
 
 mssqldef automatically generates `EXEC sys.sp_addextendedproperty`, `EXEC sys.sp_updateextendedproperty`, and `EXEC sys.sp_dropextendedproperty` based on differences between the current and desired schemas.
 
-> **Note:** Removing an extended property from `schema.sql` while keeping its table or column always runs `EXEC sys.sp_dropextendedproperty` (even without `--enable-drop`), because extended properties are metadata. If your database already has extended properties on tables or columns, run `mssqldef --export` to include them in `schema.sql` before running `--apply`.
+Extended properties are unmanaged by default. To include descriptions in exports and apply changes, use this configuration:
+
+```yaml
+manage:
+  extended_property:
+    - target: MS_Description
+      drop: false
+```
+
+Rules match property names using an anchored regular expression. An empty list manages all names with deletion disabled. To remove an omitted property, set both `drop: true` on its matching rule and `--enable-drop`. Export and review existing properties before enabling deletion.
+
+Only SQL Server `nvarchar` and `NULL` values are exported. Properties of other types are excluded to preserve their original types. Avoid declaring a property with the same name on the same object as an excluded property.
 
 ## Configuration
 

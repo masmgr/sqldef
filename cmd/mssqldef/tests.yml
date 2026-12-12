@@ -1308,6 +1308,9 @@ ColumnCollateAfterOtherConstraints:
       )
       ^
 AddTableAndColumnMSDescription:
+  manage:
+    extended_property:
+      - drop: true
   legacy_ignore_quotes: false
   current: |
     CREATE TABLE users (
@@ -1328,6 +1331,9 @@ AddTableAndColumnMSDescription:
     EXEC sys.sp_dropextendedproperty @name = N'MS_Description', @level0type = N'SCHEMA', @level0name = N'dbo', @level1type = N'TABLE', @level1name = N'users';
     EXEC sys.sp_dropextendedproperty @name = N'MS_Description', @level0type = N'SCHEMA', @level0name = N'dbo', @level1type = N'TABLE', @level1name = N'users', @level2type = N'COLUMN', @level2name = N'id';
 UpdateTableAndColumnMSDescription:
+  manage:
+    extended_property:
+      - drop: true
   legacy_ignore_quotes: false
   current: |
     CREATE TABLE users (
@@ -1350,6 +1356,9 @@ UpdateTableAndColumnMSDescription:
     EXEC sys.sp_updateextendedproperty @name = N'MS_Description', @value = N'Old table', @level0type = N'SCHEMA', @level0name = N'dbo', @level1type = N'TABLE', @level1name = N'users';
     EXEC sys.sp_updateextendedproperty @name = N'MS_Description', @value = N'Old name', @level0type = N'SCHEMA', @level0name = N'dbo', @level1type = N'TABLE', @level1name = N'users', @level2type = N'COLUMN', @level2name = N'name';
 AddCustomExtendedProperty:
+  manage:
+    extended_property:
+      - drop: true
   legacy_ignore_quotes: false
   current: |
     CREATE TABLE users (
@@ -1370,6 +1379,9 @@ AddCustomExtendedProperty:
     EXEC sys.sp_dropextendedproperty @name = N'Author', @level0type = N'SCHEMA', @level0name = N'dbo', @level1type = N'TABLE', @level1name = N'users';
     EXEC sys.sp_dropextendedproperty @name = N'PII', @level0type = N'SCHEMA', @level0name = N'dbo', @level1type = N'TABLE', @level1name = N'users', @level2type = N'COLUMN', @level2name = N'email';
 RenameTableAndColumnWithExtendedProperty:
+  manage:
+    extended_property:
+      - drop: true
   legacy_ignore_quotes: false
   current: |
     CREATE TABLE user_accounts (

@@ -44,10 +44,11 @@ type TestCase struct {
 		BulkAlter               bool `yaml:"bulk_alter"`
 	} `yaml:"config"`
 	Manage struct {
-		Extension *[]database.ManageObjectRule `yaml:"extension"`
-		Function  *[]database.ManageObjectRule `yaml:"function"`
-		Privilege *[]database.ManageObjectRule `yaml:"privilege"`
-		Owner     any                          `yaml:"owner"` // parsed into ManageOwner by ReadTests
+		ExtendedProperty *[]database.ManageObjectRule `yaml:"extended_property"`
+		Extension        *[]database.ManageObjectRule `yaml:"extension"`
+		Function         *[]database.ManageObjectRule `yaml:"function"`
+		Privilege        *[]database.ManageObjectRule `yaml:"privilege"`
+		Owner            any                          `yaml:"owner"` // parsed into ManageOwner by ReadTests
 	} `yaml:"manage"`
 	ManageOwner *database.ManageOwnerConfig `yaml:"-"`
 }
@@ -201,9 +202,10 @@ func RunTest(t *testing.T, db database.Database, test TestCase, mode schema.Gene
 	}
 
 	for name, rules := range map[string]*[]database.ManageObjectRule{
-		"extension": test.Manage.Extension,
-		"function":  test.Manage.Function,
-		"privilege": test.Manage.Privilege,
+		"extended_property": test.Manage.ExtendedProperty,
+		"extension":         test.Manage.Extension,
+		"function":          test.Manage.Function,
+		"privilege":         test.Manage.Privilege,
 	} {
 		if rules == nil {
 			continue
@@ -219,16 +221,17 @@ func RunTest(t *testing.T, db database.Database, test TestCase, mode schema.Gene
 	}
 
 	config := database.GeneratorConfig{
-		ManagedRoles:            test.ManagedRoles,
-		ManageExtensions:        test.Manage.Extension,
-		ManageFunctions:         test.Manage.Function,
-		ManagePrivileges:        test.Manage.Privilege,
-		ManageOwner:             test.ManageOwner,
-		EnableDrop:              *test.EnableDrop,
-		CreateIndexConcurrently: test.Config.CreateIndexConcurrently,
-		DisableDdlTransaction:   test.Config.DisableDdlTransaction,
-		BulkAlter:               test.Config.BulkAlter,
-		LegacyIgnoreQuotes:      legacyIgnoreQuotes,
+		ManagedRoles:             test.ManagedRoles,
+		ManageExtendedProperties: test.Manage.ExtendedProperty,
+		ManageExtensions:         test.Manage.Extension,
+		ManageFunctions:          test.Manage.Function,
+		ManagePrivileges:         test.Manage.Privilege,
+		ManageOwner:              test.ManageOwner,
+		EnableDrop:               *test.EnableDrop,
+		CreateIndexConcurrently:  test.Config.CreateIndexConcurrently,
+		DisableDdlTransaction:    test.Config.DisableDdlTransaction,
+		BulkAlter:                test.Config.BulkAlter,
+		LegacyIgnoreQuotes:       legacyIgnoreQuotes,
 	}
 
 	// Set config first to populate database-specific settings (e.g., MysqlLowerCaseTableNames)

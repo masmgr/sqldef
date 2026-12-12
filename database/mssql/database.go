@@ -102,9 +102,8 @@ func (d *MssqlDatabase) updateDatabaesInfo() error {
 	if err != nil {
 		return err
 	}
-	err = d.updateExtendedProperties()
-	if err != nil {
-		return err
+	if d.generatorConfig.ManageExtendedProperties != nil {
+		return d.updateExtendedProperties()
 	}
 
 	return nil
@@ -753,6 +752,7 @@ func (d *MssqlDatabase) updateExtendedProperties() error {
 		WHERE ep.class = 1
 			AND o.type = 'U'
 			AND (ep.minor_id = 0 OR c.column_id IS NOT NULL)
+   AND (ep.value IS NULL OR SQL_VARIANT_PROPERTY(ep.value, 'BaseType') = N'nvarchar')
 		ORDER BY SCHEMA_NAME(o.schema_id), o.name, ep.minor_id, ep.name
 	`
 
