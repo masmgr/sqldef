@@ -75,3 +75,15 @@ func TestMssqlPrimaryKeyColumnTypeChange(t *testing.T) {
 		}, ddls)
 	})
 }
+
+func TestMssqlIdentityPrimaryKeyTypeChange(t *testing.T) {
+	current := "CREATE TABLE dbo.p (id int NOT NULL IDENTITY(1,1), CONSTRAINT pk PRIMARY KEY CLUSTERED (id));"
+	desired := "CREATE TABLE dbo.p (id bigint NOT NULL IDENTITY(1,1), CONSTRAINT pk PRIMARY KEY (id));"
+	ddls, err := generateMssqlDDLs(t, current, desired, true)
+	require.NoError(t, err)
+	assert.Equal(t, []string{
+		"ALTER TABLE dbo.p DROP CONSTRAINT pk",
+		"ALTER TABLE dbo.p ALTER COLUMN id bigint NOT NULL",
+		"ALTER TABLE dbo.p ADD CONSTRAINT pk PRIMARY KEY (id)",
+	}, ddls)
+}

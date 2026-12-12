@@ -1640,10 +1640,7 @@ func (g *Generator) generateDDLsForCreateTable(currentTable Table, desired Creat
 					}
 					if g.mode == GeneratorModeMssql && g.isPrimaryKey(*desiredColumn, desired.table) {
 						if currentColumn != nil && !g.haveSameMssqlPKColumnDefinition(*currentColumn, *desiredColumn) {
-							action, err := g.alterColumnDefinition(g.withImplicitNotNull(*desiredColumn))
-							if err != nil {
-								return ddls, nil, err
-							}
+							action := g.alterColumnDefinition(g.withImplicitNotNull(*desiredColumn))
 							ddls = append(ddls, g.alterTable(desired.table.name, action))
 						}
 					} else if (desiredColumn.notNull == nil || !*desiredColumn.notNull) || (g.mode == GeneratorModeMssql && currentColumn != nil && !g.haveSameColumnDefinition(*currentColumn, *desiredColumn)) {
