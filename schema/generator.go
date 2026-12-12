@@ -5174,24 +5174,6 @@ func (g *Generator) findCheckConstraintInTable(table *Table, constraintName Iden
 	return nil
 }
 
-func collectCheckColumnNames(expr parser.Expr) []Ident {
-	var cols []Ident
-	var visit func(v reflect.Value)
-	visit = func(v reflect.Value) {
-		v = unwrapInterface(v)
-		if !v.IsValid() || (v.Kind() == reflect.Pointer && v.IsNil()) {
-			return
-		}
-		if col, ok := v.Interface().(*parser.ColName); ok {
-			cols = append(cols, col.Name)
-			return
-		}
-		visitChildren(v, visit)
-	}
-	visit(reflect.ValueOf(expr))
-	return cols
-}
-
 func (g *Generator) isColumnRenamed(desiredTable *Table, colName Ident) bool {
 	for _, desiredColumn := range getSortedColumns(desiredTable.columns) {
 		if !desiredColumn.renamedFrom.IsEmpty() && g.identsEqual(desiredColumn.renamedFrom, colName) {
