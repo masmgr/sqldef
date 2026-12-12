@@ -1417,7 +1417,7 @@ func (g *Generator) generateDDLsForCreateTable(currentTable Table, desired Creat
 						currentCheck = g.findCheckConstraintByName(currentTable.checks, desiredColumn.check.constraintName)
 					}
 					if currentCheck == nil {
-						currentCheck = g.findCheckConstraintByDefinitionInList(currentTable.checks, desiredColumn.check)
+						currentCheck = g.findAvailableMssqlCheck(&currentTable, &desired.table, desiredColumn.check)
 					}
 					if currentCheck == nil && desiredColumn.check.constraintName.IsEmpty() {
 						currentCheck = g.findCheckConstraintByExprInList(&currentTable, &desired.table, desiredColumn.check)
@@ -1856,8 +1856,16 @@ func (g *Generator) generateDDLsForCreateTable(currentTable Table, desired Creat
 
 			// Also try to find by definition if not found by name.
 			// This handles auto-generated constraint names for MySQL/MSSQL.
-			if currentCheck == nil && (g.mode == GeneratorModeMysql || g.mode == GeneratorModeMssql) {
-				currentCheck = g.findCheckConstraintByDefinition(&currentTable, &desiredCheck)
+			if currentCheck == nil {
+				switch g.mode {
+				case GeneratorModeMysql:
+					currentCheck = g.findCheckConstraintByDefinition(&currentTable, &desiredCheck)
+				case GeneratorModeMssql:
+					currentCheck = g.findAvailableMssqlCheck(&currentTable, &desired.table, &desiredCheck)
+				}
+			}
+			if currentCheck != nil && g.mode == GeneratorModeMssql {
+				g.handledChecks[g.checkKey(currentTable.name, currentCheck.constraintName)] = true
 			}
 
 			if currentCheck != nil {
@@ -5202,22 +5210,24 @@ func (g *Generator) checkKey(table QualifiedName, constraintName Ident) string {
 		":" + normalizeIdentKey(constraintName, g.mode, g.legacyIgnoreQuotes, g.config.MysqlLowerCaseTableNames)
 }
 
-func collectCheckColumnNames(expr parser.Expr) []Ident {
-	var cols []Ident
-	var visit func(v reflect.Value)
-	visit = func(v reflect.Value) {
-		v = unwrapInterface(v)
-		if !v.IsValid() || (v.Kind() == reflect.Pointer && v.IsNil()) {
-			return
-		}
-		if col, ok := v.Interface().(*parser.ColName); ok {
-			cols = append(cols, col.Name)
-			return
-		}
-		visitChildren(v, visit)
+// Reserve named constraints for their own desired definitions before pairing by expression.
+func (g *Generator) findAvailableMssqlCheck(current, desired *Table, check *CheckDefinition) *CheckDefinition {
+	available := func(candidate *CheckDefinition) bool {
+		return candidate != nil && !g.handledChecks[g.checkKey(current.name, candidate.constraintName)] &&
+			(candidate.constraintName.IsEmpty() || g.findCheckConstraintInTable(desired, candidate.constraintName) == nil) &&
+			g.areSameCheckDefinition(candidate, check)
 	}
-	visit(reflect.ValueOf(expr))
-	return cols
+	for i := range current.checks {
+		if available(&current.checks[i]) {
+			return &current.checks[i]
+		}
+	}
+	for _, col := range getSortedColumns(current.columns) {
+		if available(col.check) {
+			return col.check
+		}
+	}
+	return nil
 }
 
 func (g *Generator) isCandidateUnmatchedCheck(currentTable, desiredTable *Table, candidate *CheckDefinition) bool {
