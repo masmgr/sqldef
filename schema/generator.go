@@ -1162,6 +1162,9 @@ func (g *Generator) generateDDLsForCreateTable(currentTable Table, desired Creat
 					}
 					ddls = append(ddls, g.alterTable(desired.table.name, action))
 				case GeneratorModeMssql:
+					if err := validateMssqlIdentity(*renameFromColumn, desiredColumn, desired.table.name); err != nil {
+						return nil, nil, err
+					}
 					// SQL Server uses sp_rename
 					ddls = append(ddls, spRenameStatement{d: g.dialect, table: desired.table.name, object: renameFromColumn.name.Name, newName: desiredColumn.name.Name, kind: "COLUMN"})
 					schema := desired.table.name.Schema.Name
@@ -1390,6 +1393,9 @@ func (g *Generator) generateDDLsForCreateTable(currentTable Table, desired Creat
 
 				// TODO: support adding a column's `references`
 			case GeneratorModeMssql:
+				if err := validateMssqlIdentity(*currentColumn, desiredColumn, desired.table.name); err != nil {
+					return nil, nil, err
+				}
 				// Skip if the column is part of the current primary key - the primary key handling logic
 				// will properly handle foreign key dependencies when the PK changes
 				if !g.haveSameColumnDefinition(*currentColumn, desiredColumn) && !g.isPrimaryKey(*currentColumn, currentTable) {
@@ -1438,27 +1444,6 @@ func (g *Generator) generateDDLsForCreateTable(currentTable Table, desired Creat
 								notForReplication: desiredColumn.check.notForReplication,
 							}))
 						}
-					}
-				}
-
-				// IDENTITY
-				if currentColumn.identity == nil && desiredColumn.identity != nil {
-					return ddls, nil, fmt.Errorf("adding IDENTITY to existing column '%s' in table '%s' is not supported in SQL Server", desiredColumn.name.Name, desired.table.name.RawString())
-				}
-				if currentColumn.identity != nil && desiredColumn.identity == nil {
-					return ddls, nil, fmt.Errorf("removing IDENTITY from existing column '%s' in table '%s' is not supported in SQL Server", desiredColumn.name.Name, desired.table.name.RawString())
-				}
-				if !areSameIdentityDefinition(currentColumn.identity, desiredColumn.identity) {
-					if currentColumn.identity != nil {
-						// remove
-						ddls = append(ddls, g.alterTable(currentTable.name, dropColumnAction{column: currentColumn.name}))
-					}
-					if desiredColumn.identity != nil {
-						action, err := g.addColumn(desiredColumn, true, columnPosition{})
-						if err != nil {
-							return ddls, nil, err
-						}
-						ddls = append(ddls, g.alterTable(desired.table.name, action))
 					}
 				}
 
@@ -6686,6 +6671,18 @@ func (d dialect) formatSelectExprQuoteAware(expr parser.SelectExpr) string {
 	default:
 		return parser.String(expr)
 	}
+}
+
+func validateMssqlIdentity(current, desired Column, table QualifiedName) error {
+	switch {
+	case current.identity == nil && desired.identity != nil:
+		return fmt.Errorf("adding IDENTITY to existing column '%s' in table '%s' is not supported in SQL Server", desired.name.Name, table.RawString())
+	case current.identity != nil && desired.identity == nil:
+		return fmt.Errorf("removing IDENTITY from existing column '%s' in table '%s' is not supported in SQL Server", desired.name.Name, table.RawString())
+	case current.identity != nil && (!areSameIdentityDefinition(current.identity, desired.identity) || !reflect.DeepEqual(current.sequence, desired.sequence)):
+		return fmt.Errorf("changing IDENTITY on existing column '%s' in table '%s' is not supported by mssqldef", desired.name.Name, table.RawString())
+	}
+	return nil
 }
 
 func areSameIdentityDefinition(identityA *Identity, identityB *Identity) bool {
