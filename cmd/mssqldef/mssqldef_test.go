@@ -1284,10 +1284,17 @@ func TestMssqldefCreateTableAddNotForReplication(t *testing.T) {
 		GO
 		`,
 	)
+	mustMssqlExec("mssqldef_test", "INSERT INTO posts (content) VALUES ('preserve me')")
+	tu.WriteFile("schema.sql", createUsers+createPosts)
+	out, err := tu.Execute("./mssqldef", mssqlCLIArgs("mssqldef_test", "--file", "schema.sql", "--enable-drop")...)
+	assert.Error(t, err)
+	assert.Contains(t, out, "changing IDENTITY")
+	mustMssqlExec("mssqldef_test", "IF NOT EXISTS (SELECT 1 FROM posts WHERE post_id = 1) THROW 50000, 'lost post', 1")
+
+	// Changing the CHECK and foreign key flags remains supported.
+	createPosts = strings.Replace(createPosts, "IDENTITY(1,1) NOT FOR REPLICATION", "IDENTITY(1,1)", 1)
 	assertApplyOptionsOutput(t, createUsers+createPosts, wrapWithTransaction(
-		"ALTER TABLE [dbo].[posts] DROP COLUMN [post_id];\nGO\n"+
-			"ALTER TABLE [dbo].[posts] ADD [post_id] bigint IDENTITY(1,1) NOT FOR REPLICATION;\nGO\n"+
-			"ALTER TABLE [dbo].[posts] DROP CONSTRAINT [posts_view_check];\nGO\n"+
+		"ALTER TABLE [dbo].[posts] DROP CONSTRAINT [posts_view_check];\nGO\n"+
 			"ALTER TABLE [dbo].[posts] ADD CONSTRAINT [posts_view_check] CHECK NOT FOR REPLICATION (views > (-1));\nGO\n"+
 			"ALTER TABLE [dbo].[posts] DROP CONSTRAINT [posts_ibfk_1];\nGO\n"+
 			"ALTER TABLE [dbo].[posts] ADD CONSTRAINT [posts_ibfk_1] FOREIGN KEY ([user_id]) REFERENCES [dbo].[users] ([id]) NOT FOR REPLICATION;\nGO\n"),
